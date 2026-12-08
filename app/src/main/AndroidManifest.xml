@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="布仓" android:theme="@android:style/Theme.Material.Light.NoActionBar"
+    <application android:label="布仓" android:theme="@style/BucangTheme"
         android:icon="@drawable/bucang_icon" android:allowBackup="false" android:supportsRtl="true"
         android:usesCleartextTraffic="false">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"

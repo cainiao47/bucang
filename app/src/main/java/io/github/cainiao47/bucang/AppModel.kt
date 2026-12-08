@@ -4,10 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -32,10 +35,11 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
     internal val db = Room.databaseBuilder(app, InventoryDatabase::class.java, "inventory.db")
         .addMigrations(upgradeInventory, addArchiveAndThreshold).build()
     val dao = db.inventory()
-    val inventory = dao.observe()
+    val inventory = dao.observe().stateIn(viewModelScope, SharingStarted.Lazily, null)
     private val preferences = app.getSharedPreferences("preferences", Context.MODE_PRIVATE)
     private val state = MutableStateFlow(JSONObject(preferences.getString("values", "{}") ?: "{}"))
     val settings = state.asStateFlow()
+    internal val catalogBackground = CatalogBackgroundStore(app)
     internal val photos = File(app.filesDir, "photos").apply { mkdirs() }
     private val camera = File(app.cacheDir, "camera").apply { mkdirs() }
     internal val backup = InventoryBackup(app, this)

@@ -1,0 +1,8 @@
+<resources>
+    <color name="bucang_launch_background">#F5F1F3</color>
+    <style name="BucangBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bucang_launch_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="BucangTheme" parent="BucangBase" />
+</resources>

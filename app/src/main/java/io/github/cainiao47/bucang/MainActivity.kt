@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,22 +63,30 @@ class MainActivity : ComponentActivity() {
                 "深色" -> true
                 else -> isSystemInDarkTheme()
             }
-            val cool = prefs.optString("palette", "冷灰靛蓝") == "冷灰靛蓝"
+            val theme = CatalogTheme.fromLabel(prefs.optString("palette"))
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            MaterialTheme(colorScheme = catalogColors(cool, dark)) { InventoryScreen(model, prefs) }
+            val entries by model.inventory.collectAsState()
+            val colors = remember(theme, dark, prefs) { catalogColors(theme, dark, prefs.customPalette()) }
+            MaterialTheme(colorScheme = colors) {
+                Crossfade(targetState = entries != null,
+                    animationSpec = tween(if (prefs.optBoolean("motion", true)) 200 else 0),
+                    label = "inventoryStartup") { ready ->
+                    if (ready) InventoryScreen(model, prefs, entries.orEmpty())
+                    else CatalogLaunchScreen()
+                }
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun InventoryScreen(model: InventoryModel, prefs: JSONObject) {
-    val entries by model.inventory.collectAsState(initial = emptyList())
+private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>) {
     var query by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("在库与待测量") }
     var category by rememberSaveable { mutableStateOf("全部") }
@@ -156,6 +166,8 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject) {
     }
     BackHandler(enabled = selecting && !showBatch) { leaveSelection() }
 
+    val background by model.catalogBackground.options.collectAsState()
+    val showsBackground = background.enabled && background.hasImage && background.opacity > 0
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snack) },
         floatingActionButton = { if (!selecting) StitchAddButton { copyingId = null; editingId = 0L } }, topBar = {
         TopAppBar(title = { if (selecting) Text("已选 ${selectedIds.size} 项") else CatalogTitle() },
@@ -171,15 +183,19 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject) {
             }
         })
     }) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            val wide = maxWidth >= 760.dp && LocalDensity.current.fontScale < 1.5f
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val catalogInset = 16.dp
+            val wide = maxWidth - catalogInset * 2 >= 760.dp && LocalDensity.current.fontScale < 1.5f
             val spacious = LocalDensity.current.fontScale < 1.3f
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            val catalogEndInset = if (wide) 0.dp else catalogInset
+            Row(Modifier.fillMaxSize().padding(end = if (wide) catalogInset else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(catalogInset)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                    OutlinedTextField(query, { query = it },
+                        Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset),
                         placeholder = { Text("搜索布料、型号或位置") }, leadingIcon = { Icon(Icons.Default.Search, "搜索") },
                         shape = catalogShape, singleLine = true)
-                    FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    FlowRow(Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset).padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterChip(showFilters || filtersActive || order != "最新录入", { showFilters = !showFilters },
                             label = { Text("筛选") }, leadingIcon = {
@@ -193,7 +209,8 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject) {
                         }
                     }
                     val filters: @Composable () -> Unit = {
-                        Column(Modifier.heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
+                        Column(Modifier.padding(start = catalogInset, end = catalogEndInset)
+                            .heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Choice("分类", listOf("全部") + fabricTypes.keys, category) { category = it }
                                 Choice("位置", listOf("全部") + entries.map { it.location }.filter(String::isNotBlank).distinct().sorted(),
@@ -214,22 +231,35 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject) {
                     }
                     if (prefs.optBoolean("motion", true)) AnimatedVisibility(showFilters) { filters() }
                     else if (showFilters) filters()
-                    if (visible.isEmpty()) Text(if (entries.isEmpty()) "还没有布料。点右下角新增。" else "没有符合条件的布料。")
-                    LazyVerticalGrid(if (grid && spacious) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = if (selecting) 8.dp else 86.dp), modifier = Modifier.weight(1f)) {
-                        if (selecting && visible.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                            TextButton(onClick = {
-                                markedIds = if (selectedIds.size == visibleIds.size) longArrayOf() else visibleIds.toLongArray()
-                            }) { Text(if (selectedIds.size == visibleIds.size) "取消全选" else "全选当前结果") }
-                        }
-                        items(visible, key = { it.id }) { fabric ->
-                            CatalogFabricCard(model, fabric, grid, selecting, fabric.id in selectedIds,
-                                modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
-                                    else Modifier,
-                                open = { if (selecting) toggleSelection(fabric.id) else selectedId = fabric.id },
-                                use = { usingId = fabric.id })
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        CatalogBackgroundLayer(model.catalogBackground, background, Modifier.matchParentSize())
+                        LazyVerticalGrid(if (grid && spacious) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(start = catalogInset, end = catalogEndInset,
+                                top = 4.dp, bottom = if (selecting) 8.dp else 86.dp),
+                            modifier = Modifier.fillMaxSize()) {
+                            if (visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                                val hint = if (entries.isEmpty()) "还没有布料。点右下角新增。" else "没有符合条件的布料。"
+                                if (showsBackground) Surface(shape = catalogShape, color = MaterialTheme.colorScheme.surface) {
+                                    Text(hint, Modifier.padding(12.dp))
+                                } else Text(hint)
+                            }
+                            if (selecting && visible.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                                val toggleAll = {
+                                    markedIds = if (selectedIds.size == visibleIds.size) longArrayOf() else visibleIds.toLongArray()
+                                }
+                                val label = if (selectedIds.size == visibleIds.size) "取消全选" else "全选当前结果"
+                                if (showsBackground) FilledTonalButton(onClick = toggleAll) { Text(label) }
+                                else TextButton(onClick = toggleAll) { Text(label) }
+                            }
+                            items(visible, key = { it.id }) { fabric ->
+                                CatalogFabricCard(model, fabric, grid, selecting, fabric.id in selectedIds,
+                                    modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
+                                        else Modifier,
+                                    open = { if (selecting) toggleSelection(fabric.id) else selectedId = fabric.id },
+                                    use = { usingId = fabric.id })
+                            }
                         }
                     }
                 }

@@ -4,7 +4,13 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,7 +41,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>, back: () -> Unit) {
     val context = LocalContext.current
@@ -46,10 +52,12 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     var showDav by rememberSaveable { mutableStateOf(false) }
     var remote by remember { mutableStateOf<List<String>?>(null) }
     var recent by remember { mutableStateOf(model.prefs().optLong("last-backup")) }
-    var about by rememberSaveable { mutableStateOf(false) }
-    val scroll = rememberScrollState()
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var editBackground by rememberSaveable { mutableStateOf(false) }
+    var editPalette by rememberSaveable { mutableStateOf(false) }
+    val appearanceScroll = rememberScrollState()
 
-    BackHandler(enabled = busy) { }
+    BackHandler(enabled = busy || page != null) { if (!busy) { page = null; message = "" } }
 
     DisposableEffect(pending) {
         val preview = pending
@@ -99,103 +107,184 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         }
     }
 
-    if (about) {
-        AboutScreen { about = false }
+
+    fun returnToIndex() {
+        page = null
+        message = ""
+    }
+
+    if (editBackground && page == SettingsPage.Appearance) {
+        CatalogBackgroundScreen(model.catalogBackground) { editBackground = false }
+        return
+    }
+    if (editPalette && page == SettingsPage.Appearance) {
+        CustomPaletteScreen(prefs.customPalette(), back = { editPalette = false }) { seed ->
+            model.replacePrefs(model.prefs().put("palette", CatalogTheme.Custom.label)
+                .put(CUSTOM_PALETTE_KEY, seed.toJson()))
+            editPalette = false
+        }
+        return
+    }
+    if (page == SettingsPage.About) {
+        AboutScreen(::returnToIndex)
         return
     }
 
+    val currentPage = page
     Scaffold(containerColor = MaterialTheme.colorScheme.background,
-        topBar = { CatalogTopBar("设置", back, backEnabled = !busy) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll),
-            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SettingsSection("外观") {
-                    Choice("配色", listOf("冷灰靛蓝", "暖灰橄榄绿"), prefs.optString("palette", "冷灰靛蓝")) {
-                        model.preference("palette", it)
-                    }
-                    Choice("深浅模式", listOf("跟随系统", "浅色", "深色"), prefs.optString("mode", "跟随系统")) {
-                        model.preference("mode", it)
-                    }
-                    val motion = prefs.optBoolean("motion", true)
-                    Row(Modifier.fillMaxWidth().toggleable(value = motion, role = Role.Switch,
-                        onValueChange = { model.preference("motion", it) }),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("界面动效", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        Switch(checked = motion, onCheckedChange = null)
-                    }
-                }
-                SettingsSection("库存偏好") {
-                    Choice("默认计量单位", Measure.entries.map(Measure::label),
-                        Measure.valueOf(prefs.defaultMeasure()).label) { label ->
-                        model.preference("default-unit", Measure.entries.first { it.label == label }.name)
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { editor = "locations" }) { Text("管理存放位置") }
-                        for (category in fabricTypes.keys) {
-                            OutlinedButton(onClick = { editor = "types-$category" }) { Text("${category}类型") }
+        topBar = { CatalogTopBar(currentPage?.title ?: "设置",
+            back = if (currentPage == null) back else ::returnToIndex, backEnabled = !busy) }) { padding ->
+        key(currentPage) {
+            val scroll = if (currentPage == SettingsPage.Appearance) appearanceScroll else rememberScrollState()
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (currentPage) {
+                        null -> SettingsSection {
+                            for (destination in SettingsPage.entries) {
+                                if (destination != SettingsPage.Appearance) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                val summary = when (destination) {
+                                    SettingsPage.Appearance -> CatalogTheme.fromLabel(prefs.optString("palette")).label
+                                    SettingsPage.Inventory -> "计量单位、位置、布料类型和快捷用量"
+                                    SettingsPage.Backup -> "导入、导出与恢复"
+                                    SettingsPage.WebDav -> "远程备份与连接设置"
+                                    SettingsPage.About -> "布仓 ${BuildConfig.VERSION_NAME}"
+                                }
+                                SettingsLink(destination.title, summary = summary) { page = destination }
+                            }
                         }
-                    }
-                    for (measure in Measure.entries) key(measure) {
-                        var quick by rememberSaveable { mutableStateOf(prefs.optString("quick-${measure.name}", measure.suggestions.joinToString(","))) }
-                        val valid = quick.isBlank() || quick.split(',', '，').all { (measure.parse(it) ?: 0) > 0 }
-                        OutlinedTextField(quick, { quick = it }, Modifier.fillMaxWidth(),
-                            label = { Text("${measure.label}快捷用量（逗号分隔）") }, isError = !valid,
-                            trailingIcon = { TextButton(enabled = valid, onClick = {
-                                quick = quick.replace('，', ',')
-                                model.preference("quick-${measure.name}", quick)
-                            }) { Text("保存") } }, singleLine = true)
-                    }
-                }
-                SettingsSection("备份与恢复") {
-                    if (recent > 0) Text("最近备份 ${DateFormat.getDateTimeInstance().format(Date(recent))}")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !busy, onClick = { export.launch("布仓备份_${timestamp()}.zip") }) { Text("导出 ZIP") }
-                        OutlinedButton(enabled = !busy, onClick = { import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }) { Text("导入 ZIP") }
-                        OutlinedButton(enabled = !busy && File(context.filesDir, "before-restore.zip").isFile, onClick = {
-                            work {
-                                pending = withContext(Dispatchers.IO) {
-                                    File(context.filesDir, "before-restore.zip").inputStream().use { model.backup.read(it) }
+                        SettingsPage.Appearance -> {
+                            val background by model.catalogBackground.options.collectAsState()
+                            SettingsSection {
+                                SettingsLink("自定义背景", summary = when {
+                                    !background.hasImage -> "为库存首页选择图片"
+                                    background.enabled -> "已启用"
+                                    else -> "已关闭"
+                                }) { editBackground = true }
+                            }
+                            val active = CatalogTheme.fromLabel(prefs.optString("palette"))
+                            val mode = prefs.optString("mode", "跟随系统")
+                            val dark = mode == "深色" || (mode == "跟随系统" && isSystemInDarkTheme())
+                            SettingsSection("配色") {
+                                Column(Modifier.selectableGroup()) {
+                                    for (theme in CatalogTheme.presets) {
+                                        val swatch = catalogColors(theme, dark)
+                                        ListItem(headlineContent = { Text(theme.label) },
+                                            leadingContent = { PaletteSwatches(swatch) },
+                                            trailingContent = { RadioButton(selected = theme == active, onClick = null) },
+                                            colors = settingsItemColors(),
+                                            modifier = Modifier.selectable(selected = theme == active, role = Role.RadioButton,
+                                                onClick = { model.preference("palette", theme.label) }))
+                                    }
+                                }
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                val custom = catalogColors(CatalogTheme.Custom, dark, prefs.customPalette())
+                                ListItem(headlineContent = { Text("自定义") },
+                                    supportingContent = { Text(if (active == CatalogTheme.Custom) "当前配色 · 点击编辑"
+                                        else "调节色相、饱和度和明度") },
+                                    leadingContent = { PaletteSwatches(custom) },
+                                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                                    colors = settingsItemColors(),
+                                    modifier = Modifier.clickable(role = Role.Button) { editPalette = true })
+                            }
+                            SettingsSection("显示") {
+                                Column(Modifier.selectableGroup()) {
+                                    for (option in listOf("跟随系统", "浅色", "深色")) {
+                                        ListItem(headlineContent = { Text(option) },
+                                            trailingContent = { RadioButton(selected = option == mode, onClick = null) },
+                                            colors = settingsItemColors(),
+                                            modifier = Modifier.selectable(selected = option == mode, role = Role.RadioButton,
+                                                onClick = { model.preference("mode", option) }))
+                                    }
+                                }
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                val motion = prefs.optBoolean("motion", true)
+                                ListItem(headlineContent = { Text("界面动效") },
+                                    trailingContent = { Switch(checked = motion, onCheckedChange = null) },
+                                    colors = settingsItemColors(),
+                                    modifier = Modifier.toggleable(value = motion, role = Role.Switch,
+                                        onValueChange = { model.preference("motion", it) }))
+                            }
+                        }
+                        SettingsPage.Inventory -> {
+                            SettingsSection("计量与分类") {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                    Choice("默认计量单位", Measure.entries.map(Measure::label),
+                                        Measure.valueOf(prefs.defaultMeasure()).label) { label ->
+                                        model.preference("default-unit", Measure.entries.first { it.label == label }.name)
+                                    }
+                                }
+                                SettingsLink("管理存放位置", enabled = !busy) { editor = "locations" }
+                                for (category in fabricTypes.keys) {
+                                    SettingsLink("${category}类型", enabled = !busy) { editor = "types-$category" }
                                 }
                             }
-                        }) { Text("恢复上次导入前库存") }
-                    }
-                }
-                SettingsSection("WebDAV") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !busy, onClick = { showDav = true }) { Text("连接设置") }
-                        OutlinedButton(enabled = !busy, onClick = {
-                            work {
-                                val files = model.dav.list(model.dav.load())
-                                message = "连接成功，可用备份 ${files.size} 份"
-                            }
-                        }) { Text("测试连接") }
-                        Button(enabled = !busy, onClick = {
-                            work {
-                                withTemp(context) { file ->
-                                    withContext(Dispatchers.IO) { file.outputStream().use { model.backup.write(it) } }
-                                    val suffix = UUID.randomUUID().toString().take(8)
-                                    model.dav.upload(model.dav.load(), "bucang-${timestamp()}-$suffix.zip", file)
+                            SettingsSection("快捷用量") {
+                                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (measure in Measure.entries) key(measure) {
+                                        var quick by rememberSaveable {
+                                            mutableStateOf(prefs.optString("quick-${measure.name}", measure.suggestions.joinToString(",")))
+                                        }
+                                        val valid = quick.isBlank() || quick.split(',', '，').all { (measure.parse(it) ?: 0) > 0 }
+                                        OutlinedTextField(quick, { quick = it }, Modifier.fillMaxWidth(),
+                                            label = { Text("${measure.label}（逗号分隔）") }, isError = !valid,
+                                            trailingIcon = { TextButton(enabled = valid, onClick = {
+                                                quick = quick.replace('，', ',')
+                                                model.preference("quick-${measure.name}", quick)
+                                            }) { Text("保存") } }, singleLine = true)
+                                    }
                                 }
-                                noteBackup()
-                                message = "已上传 WebDAV 备份"
                             }
-                        }) { Text("立即备份") }
-                        OutlinedButton(enabled = !busy, onClick = {
-                            work { remote = model.dav.list(model.dav.load()) }
-                        }) { Text("查看历史") }
+                        }
+                        SettingsPage.Backup -> SettingsSection {
+                            if (recent > 0) Text("最近备份 ${DateFormat.getDateTimeInstance().format(Date(recent))}",
+                                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                style = MaterialTheme.typography.bodyMedium)
+                            SettingsLink("导出 ZIP", enabled = !busy) { export.launch("布仓备份_${timestamp()}.zip") }
+                            SettingsLink("导入 ZIP", enabled = !busy) {
+                                import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
+                            }
+                            SettingsLink("恢复上次导入前库存",
+                                enabled = !busy && File(context.filesDir, "before-restore.zip").isFile) {
+                                work {
+                                    pending = withContext(Dispatchers.IO) {
+                                        File(context.filesDir, "before-restore.zip").inputStream().use { model.backup.read(it) }
+                                    }
+                                }
+                            }
+                        }
+                        SettingsPage.WebDav -> SettingsSection {
+                            SettingsLink("连接设置", enabled = !busy) { showDav = true }
+                            SettingsLink("测试连接", enabled = !busy) {
+                                work {
+                                    val files = model.dav.list(model.dav.load())
+                                    message = "连接成功，可用备份 ${files.size} 份"
+                                }
+                            }
+                            SettingsLink("立即备份", enabled = !busy) {
+                                work {
+                                    withTemp(context) { file ->
+                                        withContext(Dispatchers.IO) { file.outputStream().use { model.backup.write(it) } }
+                                        val suffix = UUID.randomUUID().toString().take(8)
+                                        model.dav.upload(model.dav.load(), "bucang-${timestamp()}-$suffix.zip", file)
+                                    }
+                                    noteBackup()
+                                    message = "已上传 WebDAV 备份"
+                                }
+                            }
+                            SettingsLink("查看历史", enabled = !busy) {
+                                work { remote = model.dav.list(model.dav.load()) }
+                            }
+                        }
+                        SettingsPage.About -> Unit
                     }
-                }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (message.isNotEmpty()) Surface(shape = catalogShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Text(message, Modifier.fillMaxWidth().padding(14.dp))
-                }
-                OutlinedCard(onClick = { about = true }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
-                    shape = catalogShape) {
-                    ListItem(headlineContent = { Text("关于应用") },
-                        supportingContent = { Text("布仓 ${BuildConfig.VERSION_NAME}") },
-                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) })
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (message.isNotEmpty()) Surface(shape = catalogShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Text(message, Modifier.fillMaxWidth().padding(14.dp))
+                    }
                 }
             }
         }
@@ -264,13 +353,42 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
 }
 
+
+private enum class SettingsPage(val title: String) {
+    Appearance("外观"), Inventory("库存偏好"), Backup("本地备份"), WebDav("WebDAV"), About("关于应用")
+}
+
 @Composable
-private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun settingsItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
+
+@Composable
+private fun PaletteSwatches(swatch: ColorScheme) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (color in listOf(swatch.primary, swatch.primaryContainer)) {
+            Surface(Modifier.size(16.dp), shape = CircleShape, color = color,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) { }
+        }
+    }
+}
+
+@Composable
+private fun SettingsLink(title: String, summary: String? = null, enabled: Boolean = true, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
+    ListItem(headlineContent = { Text(title, color = foreground) },
+        supportingContent = summary?.let { { Text(it) } },
+        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = foreground) },
+        colors = settingsItemColors(),
+        modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = open))
+}
+
+@Composable
+private fun SettingsSection(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), shape = catalogShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            HorizontalDivider()
+        Column(Modifier.padding(vertical = 4.dp)) {
+            if (title != null) Text(title, Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             content()
         }
     }
