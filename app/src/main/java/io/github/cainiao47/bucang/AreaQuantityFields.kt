@@ -25,10 +25,13 @@ internal fun AreaQuantityFields(
         QuantityField(area, setArea, "面积（平方米）", area.isNotBlank() && Measure.AREA.parse(area) == null,
             Modifier.fillMaxWidth())
     } else {
+        val canConvert = (length.isBlank() || dimensionMm(length, cm) != null) &&
+            (width.isBlank() || dimensionMm(width, cm) != null)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(cm, { if (!cm) setCm(true) }, label = { Text("厘米") })
-            FilterChip(!cm, { if (cm) setCm(false) }, label = { Text("米") })
+            FilterChip(cm, { if (!cm) setCm(true) }, enabled = cm || canConvert, label = { Text("厘米") })
+            FilterChip(!cm, { if (cm) setCm(false) }, enabled = !cm || canConvert, label = { Text("米") })
         }
+        if (!canConvert) Text("请先修正长宽数值，再切换单位。")
         val unit = if (cm) "厘米" else "米"
         QuantityField(length, setLength, "长度（$unit）", length.isNotBlank() && dimensionMm(length, cm) == null,
             Modifier.fillMaxWidth())

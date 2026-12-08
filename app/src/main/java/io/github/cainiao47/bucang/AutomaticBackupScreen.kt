@@ -120,15 +120,12 @@ internal fun AutomaticBackupScreen(model: InventoryModel, target: BackupTarget, 
         AutomaticCopyPicker(list, dismiss = { copies = null }) { copy ->
             copies = null
             work {
-                val prepared = withContext(Dispatchers.IO) {
-                    if (local) manager.openLocal(copy).use { model.backup.read(it) }
-                    else {
-                        val file = File.createTempFile("restore-auto-", ".zip", context.cacheDir)
-                        try {
-                            model.dav.download(manager.destination(model.dav.load(), options), copy.name, file)
-                            file.inputStream().use { model.backup.read(it) }
-                        } finally { file.delete() }
-                    }
+                val prepared = if (local) model.backup.read { manager.openLocal(copy) } else {
+                    val file = File(context.cacheDir, "restore-auto-${java.util.UUID.randomUUID()}.zip")
+                    try {
+                        model.dav.download(manager.destination(model.dav.load(), options), copy.name, file)
+                        model.backup.read(file::inputStream)
+                    } finally { file.delete() }
                 }
                 restore(prepared)
             }

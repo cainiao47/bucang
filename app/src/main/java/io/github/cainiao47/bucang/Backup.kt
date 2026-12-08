@@ -85,10 +85,10 @@ internal class InventoryBackup(private val context: Context, private val model: 
         }
     }
 
-    suspend fun read(input: InputStream): PreparedBackup {
+    suspend fun read(open: () -> InputStream): PreparedBackup {
         val stage = File(context.cacheDir, "restore-${UUID.randomUUID()}")
         return try {
-            withContext(Dispatchers.IO) { readSnapshot(input, stage) }
+            withContext(Dispatchers.IO) { open().use { readSnapshot(it, stage) } }
         } catch (failure: Exception) {
             withContext(NonCancellable + Dispatchers.IO) { stage.deleteRecursively() }
             throw failure

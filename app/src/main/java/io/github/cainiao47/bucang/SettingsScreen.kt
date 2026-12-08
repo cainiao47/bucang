@@ -108,9 +108,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) work {
-            model.pendingBackup = withContext(Dispatchers.IO) {
-                requireNotNull(context.contentResolver.openInputStream(uri)).use { model.backup.read(it) }
-            }
+            model.pendingBackup = model.backup.read { requireNotNull(context.contentResolver.openInputStream(uri)) }
         }
     }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -292,8 +290,8 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                 SettingsLink("恢复上次导入前库存",
                                     enabled = !busy && File(context.filesDir, "before-restore.zip").isFile) {
                                     work {
-                                        model.pendingBackup = withContext(Dispatchers.IO) {
-                                            File(context.filesDir, "before-restore.zip").inputStream().use { model.backup.read(it) }
+                                        model.pendingBackup = model.backup.read {
+                                            File(context.filesDir, "before-restore.zip").inputStream()
                                         }
                                     }
                                 }
@@ -348,9 +346,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         AutomaticCopyPicker(copies, dismiss = { localCopies = null }) { copy ->
             localCopies = null
             work {
-                model.pendingBackup = withContext(Dispatchers.IO) {
-                    autoBackups.openLocal(copy).use { model.backup.read(it) }
-                }
+                model.pendingBackup = model.backup.read { autoBackups.openLocal(copy) }
             }
         }
     }
@@ -374,9 +370,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                             work {
                                 withTemp(context) { file ->
                                     model.dav.download(model.dav.load(), name, file)
-                                    model.pendingBackup = withContext(Dispatchers.IO) {
-                                        file.inputStream().use { model.backup.read(it) }
-                                    }
+                                    model.pendingBackup = model.backup.read(file::inputStream)
                                 }
                             }
                         }) { Text(name) }

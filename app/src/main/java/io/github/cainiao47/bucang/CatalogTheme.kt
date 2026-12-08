@@ -20,6 +20,7 @@ internal enum class CatalogTheme(val label: String) {
     Denim("雾蓝丹宁"),
     Terracotta("陶土赤褐"),
     Rose("烟粉豆沙"),
+    Monochrome("柔灰黑白"),
     Custom("自定义");
 
     companion object {
@@ -46,6 +47,14 @@ internal fun PaletteSeed.toJson() = JSONObject()
 internal fun catalogColors(theme: CatalogTheme, dark: Boolean, seed: PaletteSeed = PaletteSeed()): ColorScheme {
     val palette = when {
         theme == CatalogTheme.Custom -> customCatalogPalette(seed, dark)
+        theme == CatalogTheme.Monochrome && dark -> CatalogPalette(0xFFBABABA, 0xFF292929, 0xFF494949, 0xFFD8D8D8,
+            0xFF252525, 0xFF2D2D2D, 0xFFCECECE, 0xFFBCBCBC,
+            0xFF292929, 0xFF343434, 0xFF3C3C3C, 0xFF454545,
+            0xFF575757, 0xFF969696, 0xFFCECECE, 0xFF363636)
+        theme == CatalogTheme.Monochrome -> CatalogPalette(0xFF565656, 0xFFF4F4F4, 0xFFDBDBDB, 0xFF444444,
+            0xFFF1F1F1, 0xFFF7F7F7, 0xFF454545, 0xFF595959,
+            0xFFF4F4F4, 0xFFECECEC, 0xFFE5E5E5, 0xFFDEDEDE,
+            0xFFC7C7C7, 0xFF7A7A7A, 0xFF474747, 0xFFEDEDED)
         theme == CatalogTheme.Butter && dark -> CatalogPalette(0xFFFFDA72, 0xFF493200, 0xFF61481A, 0xFFFFF1B9,
             0xFF211B12, 0xFF2B2217, 0xFFFBF0DB, 0xFFDBC7A6,
             0xFF261E15, 0xFF362918, 0xFF41331D, 0xFF4C3C24,

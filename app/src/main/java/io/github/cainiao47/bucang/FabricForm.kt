@@ -59,6 +59,8 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
     var areaCm by rememberSaveable { mutableStateOf(true) }
     var length by rememberSaveable { mutableStateOf(source?.lengthMm?.let(::formatCm).orEmpty()) }
     var width by rememberSaveable { mutableStateOf(source?.widthMm?.let(::formatCm).orEmpty()) }
+    var areaLength by rememberSaveable { mutableStateOf(length) }
+    var areaWidth by rememberSaveable { mutableStateOf(width) }
     var tags by rememberSaveable { mutableStateOf(source?.tags.orEmpty()) }
     var showExtras by rememberSaveable { mutableStateOf(item != null) }
     var pendingCamera by rememberSaveable { mutableStateOf<String?>(null) }
@@ -71,16 +73,19 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
     val measure = Measure.valueOf(unit)
     val areaInput = item == null && measure == Measure.AREA
     val useDimensions = areaInput && !enterAreaDirectly
-    val dimensionsInCm = !areaInput || areaCm
-    val entered = if (useDimensions) areaOfDimensions(length, width, dimensionsInCm) else measure.parse(quantity, cm)
-    val unknown = if (useDimensions) length.isBlank() && width.isBlank() else quantity.isBlank()
+    val entered = if (useDimensions) areaOfDimensions(areaLength, areaWidth, areaCm) else measure.parse(quantity, cm)
+    val unknown = if (useDimensions) areaLength.isBlank() && areaWidth.isBlank() else quantity.isBlank()
     val lowStockAt = measure.parse(threshold)?.takeIf { it > 0 }
     val thresholdValid = threshold.isBlank() || lowStockAt != null
-    val widthMm = dimensionMm(width, dimensionsInCm)
-    val lengthMm = if (measure.isLength) null else dimensionMm(length, dimensionsInCm)
-    val sizeValid = (width.isBlank() || widthMm != null) &&
+    val widthMm = if (useDimensions) dimensionMm(areaWidth, areaCm) else centimetres(width)
+    val lengthMm = when {
+        measure.isLength -> null
+        useDimensions -> dimensionMm(areaLength, areaCm)
+        else -> centimetres(length)
+    }
+    val sizeValid = useDimensions || ((width.isBlank() || widthMm != null) &&
         (measure.isLength || length.isBlank() || lengthMm != null) &&
-        (measure != Measure.AREA || validRectangle(lengthMm, widthMm, if (item != null) item.remaining else entered))
+        (measure != Measure.AREA || validRectangle(lengthMm, widthMm, if (item != null) item.remaining else entered)))
 
     fun import(uris: List<Uri>, after: () -> Unit = {}) {
         val candidates = uris.take(12 - photoIds.size)
@@ -220,11 +225,6 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                             unit = next
                             quantity = ""
                             cm = false
-                            if (!areaCm) {
-                                length = convertDimension(length, toCentimetres = true)
-                                width = convertDimension(width, toCentimetres = true)
-                            }
-                            areaCm = true
                             enterAreaDirectly = false
                             threshold = ""
                         }
@@ -236,10 +236,10 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                             if (direct && quantity.isBlank()) entered?.let { quantity = Measure.AREA.format(it) }
                             enterAreaDirectly = direct
                         }, areaCm, { inCm ->
-                            length = convertDimension(length, inCm)
-                            width = convertDimension(width, inCm)
+                            areaLength = convertDimension(areaLength, inCm)
+                            areaWidth = convertDimension(areaWidth, inCm)
                             areaCm = inCm
-                        }, length, { length = it }, width, { width = it }, quantity, { quantity = it })
+                        }, areaLength, { areaLength = it }, areaWidth, { areaWidth = it }, quantity, { quantity = it })
                     } else QuantityField(quantity, { quantity = it }, "余量（${if (cm) "厘米" else measure.quantityLabel}）",
                         !unknown && entered == null, modifier = Modifier.fillMaxWidth())
                     if (measure == Measure.PIECE && !useDimensions) {
@@ -264,10 +264,9 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                     val locations = (prefs.values("locations") + occupiedLocations).filter(String::isNotBlank).distinct().sorted()
                     if (locations.isNotEmpty()) Choice("常用位置", locations, location) { location = it }
                     if (!useDimensions) {
-                        val sizeUnit = if (dimensionsInCm) "厘米" else "米"
-                        QuantityField(width, { width = it }, "幅宽或单块宽度（$sizeUnit）",
+                        QuantityField(width, { width = it }, "幅宽或单块宽度（厘米）",
                             width.isNotBlank() && widthMm == null, modifier = Modifier.fillMaxWidth())
-                        if (!measure.isLength) QuantityField(length, { length = it }, "剩余或单块长度（$sizeUnit）",
+                        if (!measure.isLength) QuantityField(length, { length = it }, "剩余或单块长度（厘米）",
                             length.isNotBlank() && lengthMm == null, modifier = Modifier.fillMaxWidth())
                     }
                     OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("标签（逗号分隔）") }, singleLine = true)

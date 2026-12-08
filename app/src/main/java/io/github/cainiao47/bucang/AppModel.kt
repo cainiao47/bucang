@@ -13,6 +13,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,6 +62,7 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
     internal val catalogBackground = CatalogBackgroundStore(app)
     internal val photos = File(app.filesDir, "photos").apply { mkdirs() }
     private val camera = File(app.cacheDir, "camera").apply { mkdirs() }
+    private val usageDrafts = File(app.cacheDir, "usage-drafts").apply { mkdirs() }
     internal val backup = InventoryBackup(app, this)
     internal val dav = DavClient(app)
 
@@ -125,18 +127,47 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
     fun cameraFile(name: String? = null): File = File(camera, name ?: "${UUID.randomUUID()}.jpg")
     fun photo(id: String): File = File(photos, id)
 
-    suspend fun importPhoto(uri: Uri): String = withContext(Dispatchers.IO) {
+    internal fun usageDraft(id: String) = File(usageDrafts, id)
+
+    internal suspend fun adjustWithPhoto(
+        fabric: Fabric, quantity: Long, operation: String, note: String, draftId: String?,
+    ): Long? {
+        if (draftId == null || operation != "USE") return dao.adjust(fabric.id, fabric.remaining, quantity, operation, note)
+        return withContext(Dispatchers.IO + NonCancellable) {
+            val imageId = UUID.randomUUID().toString()
+            val draft = usageDraft(draftId)
+            val image = photo(imageId)
+            var saved = false
+            try {
+                draft.copyTo(image)
+                val event = dao.adjust(fabric.id, fabric.remaining, quantity, operation, note, imageId)
+                saved = event != null
+                event
+            } finally {
+                if (saved) draft.delete() else image.delete()
+            }
+        }
+    }
+
+    suspend fun importPhoto(uri: Uri): String = importImage(uri, photos)
+
+    internal suspend fun importUsageDraft(uri: Uri): String = importImage(uri, usageDrafts)
+
+    private suspend fun importImage(uri: Uri, directory: File): String {
         val id = UUID.randomUUID().toString()
-        val file = photo(id)
-        try {
-            val input = requireNotNull(app.contentResolver.openInputStream(uri)) { "无法读取照片" }
-            input.use { source -> file.outputStream().use { source.copyLimited(it, PHOTO_LIMIT) } }
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(file.path, bounds)
-            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法识别照片格式" }
-            id
+        val file = File(directory, id)
+        return try {
+            withContext(Dispatchers.IO) {
+                check(directory.isDirectory || directory.mkdirs())
+                val input = requireNotNull(app.contentResolver.openInputStream(uri)) { "无法读取照片" }
+                input.use { source -> file.outputStream().use { source.copyLimited(it, PHOTO_LIMIT) } }
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法识别照片格式" }
+                id
+            }
         } catch (failure: Exception) {
-            file.delete()
+            withContext(Dispatchers.IO + NonCancellable) { file.delete() }
             throw failure
         }
     }

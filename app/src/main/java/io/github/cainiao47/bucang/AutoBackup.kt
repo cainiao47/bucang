@@ -120,19 +120,20 @@ internal class AutoBackups(private val context: Context) {
             val owned = ownedBackupPattern(owner)
             var temporary: File? = null
             try {
+                val config = if (target == BackupTarget.WebDav) destination(model.dav.load(), options) else null
                 val file = File.createTempFile("auto-backup-", ".tmp", context.cacheDir).also { temporary = it }
                 file.outputStream().use { model.backup.write(it) }
-                if (target == BackupTarget.Local) storeLocal(options.folder, name, file)
-                else model.dav.upload(destination(model.dav.load(), options), name, file)
-                if (onOpen) prefs.edit().putString(dayKey, day.format(Date())).apply()
+                if (config == null) storeLocal(options.folder, name, file)
+                else model.dav.upload(config, name, file)
+                if (options.frequency == BackupFrequency.OnOpen)
+                    prefs.edit().putString(dayKey, day.format(Date())).apply()
                 val cleanup = try {
-                    if (target == BackupTarget.Local) {
+                    if (config == null) {
                         val copies = localCopies(options.folder).associateBy(BackupCopy::name)
                         for (old in automaticCopiesToPrune(copies.keys.toList(), owned, name, options.keep)) {
                             deleteLocal(copies.getValue(old))
                         }
                     } else {
-                        val config = destination(model.dav.load(), options)
                         val copies = model.dav.list(config)
                         for (old in automaticCopiesToPrune(copies, owned, name, options.keep)) model.dav.deleteAutomatic(config, old, owned)
                     }

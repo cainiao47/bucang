@@ -568,8 +568,11 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
     val hasQuantity = if (areaFromDimensions) areaLength.isNotBlank() || areaWidth.isNotBlank() else input.isNotBlank()
     val scope = rememberCoroutineScope()
     val blocked = busy || importingPhoto
+    LaunchedEffect(notePhoto) {
+        if (notePhoto?.let { !model.usageDraft(it).isFile } == true) notePhoto = null
+    }
     fun discard() {
-        notePhoto?.let { model.photo(it).delete() }
+        notePhoto?.let { model.usageDraft(it).delete() }
         notePhoto = null
         close()
     }
@@ -579,8 +582,8 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
             photoError = false
             scope.launch {
                 try {
-                    val imported = model.importPhoto(uri)
-                    notePhoto?.let { model.photo(it).delete() }
+                    val imported = model.importUsageDraft(uri)
+                    notePhoto?.let { model.usageDraft(it).delete() }
                     notePhoto = imported
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { photoError = true }
@@ -640,14 +643,14 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
                 else TextButton(onClick = { showNote = true }) { Text("添加用途备注") }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     notePhoto?.let { id ->
-                        AsyncImage(model.photo(id), contentDescription = "待保存的用布照片", contentScale = ContentScale.Crop,
+                        AsyncImage(model.usageDraft(id), contentDescription = "待保存的用布照片", contentScale = ContentScale.Crop,
                             modifier = Modifier.size(52.dp).clip(catalogShape))
                     }
                     TextButton(enabled = !blocked, onClick = {
                         gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }) { Text(if (notePhoto == null) "添加照片（选填）" else "更换照片") }
                     if (notePhoto != null) TextButton(enabled = !blocked, onClick = {
-                        notePhoto?.let { model.photo(it).delete() }
+                        notePhoto?.let { model.usageDraft(it).delete() }
                         notePhoto = null
                     }) { Text("移除") }
                 }
@@ -664,10 +667,10 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
             val action = if (operation == "FINISH") "COUNT" else operation
             scope.launch {
                 try {
-                    val resultId = model.dao.adjust(fabric.id, fabric.remaining, requireNotNull(quantity), action,
-                        if (action == "USE") note else "", notePhoto.takeIf { action == "USE" })
+                    val resultId = model.adjustWithPhoto(fabric, requireNotNull(quantity), action,
+                        if (action == "USE") note else "", notePhoto)
                     if (resultId != null) {
-                        if (action != "USE") notePhoto?.let { model.photo(it).delete() }
+                        if (action != "USE") notePhoto?.let { model.usageDraft(it).delete() }
                         notePhoto = null
                         saved(resultId, action)
                     } else error = true
