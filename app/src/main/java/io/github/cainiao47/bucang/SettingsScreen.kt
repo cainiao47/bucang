@@ -381,7 +381,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     model.pendingBackup?.let { data ->
         AlertDialog(onDismissRequest = { if (!busy) model.pendingBackup = null }, title = { Text("恢复备份") },
             text = { Text("备份时间 ${DateFormat.getDateTimeInstance().format(Date(data.created))}\n" +
-                "${data.fabrics.size} 条布料（废纸篓 ${data.fabrics.count(Fabric::trashed)} 条）\n" +
+                "${data.fabrics.size} 条布料（回收站 ${data.fabrics.count(Fabric::trashed)} 条）\n" +
                 "${data.photoCount} 张照片、${data.events.size} 条库存流水\n\n" +
                 "恢复会替换当前库存与配色等偏好，同时保留一份恢复前备份。自定义背景图片保存在当前设备。") },
             confirmButton = {

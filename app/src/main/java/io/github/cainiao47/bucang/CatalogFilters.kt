@@ -54,10 +54,9 @@ internal data class CatalogFilters(
                 "待测量" -> !fabric.archived && fabric.remaining == null
                 "低库存" -> !fabric.archived && fabric.isLowStock
                 "全部未归档" -> !fabric.archived
-                "废纸篓" -> fabric.trashed
                 else -> !fabric.archived && fabric.remaining != 0L
             }
-            fabric.trashed == (status == "废纸篓") && balanceMatches && fabric.fitsDimensions(minW, minL) &&
+            !fabric.trashed && balanceMatches && fabric.fitsDimensions(minW, minL) &&
                 (tag.isBlank() || fabric.tags.split('、').any { it.equals(tag, true) }) &&
                 (category == "全部" || fabric.category == category) &&
                 (origin == "全部" || fabric.origin == origin) && (type == "全部" || fabric.type == type) &&
@@ -92,7 +91,8 @@ internal data class CatalogFilters(
     companion object {
         val Saver = listSaver<CatalogFilters, String>(
             save = { listOf(it.category, it.storage, it.status, it.unit, it.tag, it.width, it.length, it.order, it.origin, it.type) },
-            restore = { CatalogFilters(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7],
+            restore = { CatalogFilters(it[0], it[1], it[2].takeUnless { status -> status == "废纸篓" } ?: "在库与待测量",
+                it[3], it[4], it[5], it[6], it[7],
                 it.getOrElse(8) { "全部" }, it.getOrElse(9) { "全部" }) },
         )
     }
@@ -131,7 +131,7 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
                     draft = draft.copy(type = it)
                 }
                 CatalogFieldChoice("位置", listOf("全部") + locations, draft.storage) { draft = draft.copy(storage = it) }
-                CatalogFieldChoice("状态", listOf("在库与待测量", "低库存", "已用完", "待测量", "全部未归档", "已归档", "废纸篓"),
+                CatalogFieldChoice("状态", listOf("在库与待测量", "低库存", "已用完", "待测量", "全部未归档", "已归档"),
                     draft.status) { draft = draft.copy(status = it) }
                 if (tags.isNotEmpty()) CatalogFieldChoice("标签", listOf("") + tags, draft.tag) { draft = draft.copy(tag = it) }
                 CatalogFieldChoice("单位", listOf("全部") + Measure.entries.map(Measure::label), draft.unit) { draft = draft.copy(unit = it) }

@@ -25,21 +25,18 @@ internal fun FabricActionsMenu(
             Icon(Icons.Default.MoreVert, contentDescription = "更多操作 · ${fabric.name}")
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (fabric.trashed) {
-                DropdownMenuItem(text = { Text("恢复条目") }, onClick = { menu = false; confirmation = "restore" })
-            } else {
-                DropdownMenuItem(text = { Text("编辑资料") }, onClick = { menu = false; edit() })
-                if (!fabric.archived) {
-                    DropdownMenuItem(text = { Text("管理余量") }, onClick = { menu = false; adjust() })
-                    if ((fabric.remaining ?: 0L) > 0L)
-                        DropdownMenuItem(text = { Text("拆分余料") }, onClick = { menu = false; split = true })
-                }
-                DropdownMenuItem(text = { Text("复制资料") }, onClick = { menu = false; copy() })
-                DropdownMenuItem(text = { Text(if (fabric.archived) "移出归档" else "归档") },
-                    onClick = { menu = false; confirmation = "archive" })
-                DropdownMenuItem(text = { Text("移到废纸篓") }, onClick = { menu = false; confirmation = "trash" })
-            }
+            DropdownMenuItem(text = { Text("编辑资料") }, onClick = { menu = false; edit() })
+            DropdownMenuItem(text = { Text("管理余量") }, enabled = !fabric.archived,
+                onClick = { menu = false; adjust() })
             DropdownMenuItem(text = { Text("使用记录") }, onClick = { menu = false; history() })
+            if (!fabric.archived && (fabric.remaining ?: 0L) > 0L)
+                DropdownMenuItem(text = { Text("拆分余料") }, onClick = { menu = false; split = true })
+            DropdownMenuItem(text = { Text("复制资料") }, onClick = { menu = false; copy() })
+            DropdownMenuItem(text = { Text(if (fabric.archived) "移出归档" else "归档") },
+                onClick = { menu = false; confirmation = "archive" })
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("移到回收站", color = MaterialTheme.colorScheme.error) },
+                onClick = { menu = false; confirmation = "trash" })
         }
     }
 
@@ -49,13 +46,11 @@ internal fun FabricActionsMenu(
         confirmButton = { TextButton(onClick = { failed = false }) { Text("关闭") } })
     confirmation?.let { action ->
         val label = when (action) {
-            "restore" -> "恢复条目"
-            "trash" -> "移到废纸篓"
+            "trash" -> "移到回收站"
             else -> if (fabric.archived) "移出归档" else "归档"
         }
         val description = when (action) {
-            "restore" -> "条目将回到原来的库存或归档状态。"
-            "trash" -> "照片和用布记录将保留，可在「废纸篓」筛选中恢复。"
+            "trash" -> "条目会从库存中隐藏。照片和用布记录会保留，可从首页右上角的回收站恢复。"
             else -> if (fabric.archived) "移出后可重新管理余量。" else "照片、库存余量和流水将保留。"
         }
         AlertDialog(onDismissRequest = { if (!busy) confirmation = null },
@@ -65,17 +60,16 @@ internal fun FabricActionsMenu(
                     busy = true
                     scope.launch {
                         try {
-                            val updated = when (action) {
-                                "restore" -> model.dao.setTrashed(fabric.id, false)
-                                "trash" -> model.dao.setTrashed(fabric.id, true)
-                                else -> model.dao.setArchived(fabric.id, !fabric.archived)
-                            }
+                            val updated = if (action == "trash") model.dao.setTrashed(fabric.id, true)
+                                else model.dao.setArchived(fabric.id, !fabric.archived)
                             failed = updated != 1
                         } catch (cancel: CancellationException) { throw cancel }
                         catch (_: Exception) { failed = true }
                         finally { busy = false; confirmation = null }
                     }
-                }) { Text(label) }
+                }, colors = if (action == "trash") ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+                    else ButtonDefaults.buttonColors()) { Text(label) }
             }, dismissButton = { TextButton(enabled = !busy, onClick = { confirmation = null }) { Text("取消") } })
     }
 }

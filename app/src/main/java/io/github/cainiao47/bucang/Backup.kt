@@ -21,7 +21,7 @@ import java.util.zip.ZipOutputStream
 
 private val idPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val backupSnapshotLock = Mutex()
-private const val BACKUP_FORMAT = 6
+private const val BACKUP_FORMAT = 7
 private const val MAX_BACKUP_PHOTOS = 20_000
 private const val MANIFEST_LIMIT = 16L * 1024 * 1024
 private const val BACKUP_LIMIT = 512L * 1024 * 1024
@@ -51,6 +51,21 @@ internal class InventoryBackup(private val context: Context, private val model: 
 
     suspend fun write(output: OutputStream) = withContext(Dispatchers.IO) {
         backupSnapshotLock.withLock { writeSnapshot(output) }
+    }
+
+    suspend fun emptyRecycleBin(): Int = withContext(Dispatchers.IO) {
+        backupSnapshotLock.withLock {
+            withContext(NonCancellable) {
+                val (count, unusedPhotos) = model.db.withTransaction {
+                    val candidates = backupPhotoIds(dao.recycledFabrics(), dao.recycledEvents())
+                    val deleted = dao.purgeRecycleBin()
+                    deleted to if (candidates.isEmpty()) emptySet()
+                        else candidates - backupPhotoIds(dao.allFabrics(), dao.allEvents())
+                }
+                unusedPhotos.filter(idPattern::matches).forEach { model.photo(it).delete() }
+                count
+            }
+        }
     }
 
     private suspend fun writeSnapshot(output: OutputStream) {
@@ -121,6 +136,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
         val fabrics = json.getJSONArray("fabrics").objects().map { it.fabric() }
         val events = json.getJSONArray("events").objects().map { it.usage() }
         require(format != 4 || events.none { it.photoId != null })
+        require(format >= 7 || events.none { it.operation == "SPLIT" && it.relatedId == null })
         val fabricsById = fabrics.associateBy(Fabric::id)
         val eventsById = events.associateBy { it.id }
         require(fabricsById.size == fabrics.size && eventsById.size == events.size)
@@ -129,7 +145,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
         require(reversalIds.size == reversalIds.toSet().size)
         require(events.all { event ->
             event.fabricId in fabricsById && event.isConsistent(eventsById) &&
-                (event.operation != "SPLIT" || fabricsById[event.relatedId]?.sourceId == event.fabricId)
+                (event.relatedId == null || fabricsById[event.relatedId]?.sourceId == event.fabricId)
         })
         val expected = backupPhotoIds(fabrics, events)
         val hashes = json.getJSONObject("photos")
@@ -220,7 +236,7 @@ private fun JSONObject.usage() = Usage(getLong("id"), getLong("fabricId"), getLo
     if (isNull("photoId")) null else getString("photoId")).also {
     require(it.id > 0 && (it.previous ?: 0) >= 0 && (it.after ?: 0) >= 0 &&
         it.operation in setOf("USE", "ADD", "COUNT", "UNDO", "SPLIT") &&
-        ((it.operation == "SPLIT") == (it.relatedId != null)) &&
+        (it.relatedId == null || it.operation == "SPLIT") &&
         (it.photoId == null || (it.operation == "USE" && idPattern.matches(it.photoId))))
 }
 

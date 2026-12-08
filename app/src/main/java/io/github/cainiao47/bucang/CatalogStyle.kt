@@ -259,7 +259,7 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (fabric.isLowStock && !fabric.archived && !fabric.trashed) Text("低库存", color = colors.error, style = MaterialTheme.typography.labelSmall)
-            if (fabric.trashed || fabric.archived) Text(if (fabric.trashed) "废纸篓" else "已归档", style = MaterialTheme.typography.labelSmall)
+            if (fabric.trashed || fabric.archived) Text(if (fabric.trashed) "回收站" else "已归档", style = MaterialTheme.typography.labelSmall)
             if (selecting) Text(if (selected) "已选中" else "未选中", style = MaterialTheme.typography.labelSmall)
         }
     }

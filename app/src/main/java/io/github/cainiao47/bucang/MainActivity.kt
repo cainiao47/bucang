@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -99,6 +100,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     var markedIds by rememberSaveable { mutableStateOf(longArrayOf()) }
     var showBatch by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var recycleBin by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var copyingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -108,9 +110,10 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     val grid = prefs.optBoolean("catalog-grid", false)
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val selected = entries.firstOrNull { it.id == selectedId }
+    val inventory = remember(entries) { entries.filterNot(Fabric::trashed) }
+    val selected = inventory.firstOrNull { it.id == selectedId }
     val nameOrder = remember { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
-    val visible = remember(entries, query, filters, nameOrder) { filters.matching(entries, query, nameOrder) }
+    val visible = remember(inventory, query, filters, nameOrder) { filters.matching(inventory, query, nameOrder) }
     val activeFilters = remember(filters) { filters.removable() }
     val motion = prefs.optBoolean("motion", true)
 
@@ -125,17 +128,21 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
     LaunchedEffect(visibleIds) { markedIds = markedIds.filter { it in visibleIds }.toLongArray() }
 
+    if (recycleBin) {
+        RecycleBinScreen(model, entries.filter(Fabric::trashed)) { recycleBin = false }
+        return
+    }
     if (settings) {
         BackHandler { settings = false }
-        SettingsScreen(model, prefs, entries) { settings = false }
+        SettingsScreen(model, prefs, inventory) { settings = false }
         return
     }
     editingId?.let { id ->
-        val item = entries.firstOrNull { it.id == id }
-        val template = entries.firstOrNull { it.id == copyingId }
+        val item = inventory.firstOrNull { it.id == id }
+        val template = inventory.firstOrNull { it.id == copyingId }
         if ((id == 0L && (copyingId == null || template != null)) || item != null) {
             key(id, copyingId) {
-                FabricForm(model, prefs, item, entries.map { it.location }, template) {
+                FabricForm(model, prefs, item, inventory.map { it.location }, template) {
                     editingId = null
                     copyingId = null
                 }
@@ -155,6 +162,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 TextButton(onClick = { showBatch = true }, enabled = selectedIds.isNotEmpty()) { Text("批量操作") }
                 TextButton(onClick = ::leaveSelection) { Text("取消") }
             } else {
+                IconButton(onClick = { recycleBin = true }) { Icon(Icons.Default.Delete, "回收站") }
                 Surface(Modifier.padding(end = 16.dp), shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 2.dp) {
                     IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "设置") }
@@ -180,7 +188,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         CatalogViewSwitch(grid, motion) { model.preference("catalog-grid", it) }
                         Text("${visible.size} 项", Modifier.align(Alignment.CenterVertically),
                             style = MaterialTheme.typography.bodySmall)
-                        if (!selecting && visible.isNotEmpty() && filters.status != "废纸篓") {
+                        if (!selecting && visible.isNotEmpty()) {
                             TextButton(onClick = { selectedId = null; selecting = true }) { Text("多选") }
                         }
                     }
@@ -202,7 +210,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                 top = 10.dp, bottom = if (selecting) 12.dp else 86.dp),
                             modifier = Modifier.fillMaxSize()) {
                             if (visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                                val hint = if (entries.isEmpty()) "还没有布料。点右下角新增。" else "没有符合条件的布料。"
+                                val hint = if (inventory.isEmpty()) "还没有布料。点右下角新增。" else "没有符合条件的布料。"
                                 if (showsBackground) Surface(shape = catalogShape, color = MaterialTheme.colorScheme.surface) {
                                     Text(hint, Modifier.padding(12.dp))
                                 } else Text(hint)
@@ -239,26 +247,23 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         if (selected == null || selecting) Box(Modifier.padding(20.dp)) {
                             Text(if (selecting) "可批量移动位置或归档" else "选择一块布料查看详情")
                         }
-                        else FabricDetails(selected, model, edit = { editingId = selected.id },
-                            adjust = { usingId = selected.id }, copy = { copyingId = selected.id; editingId = 0L },
-                            source = entries.firstOrNull { it.id == selected.sourceId },
+                        else FabricDetails(selected, model, adjust = { usingId = selected.id },
+                            source = inventory.firstOrNull { it.id == selected.sourceId },
                             openSource = { selectedId = selected.sourceId },
                             history = { historyId = selected.id }, showName = true, modifier = Modifier.padding(16.dp))
                     }
                 }
             }
-            if (showFilters) CatalogFilterPanel(filters, entries, query, nameOrder, wide, motion, prefs, close = { showFilters = false }) {
+            if (showFilters) CatalogFilterPanel(filters, inventory, query, nameOrder, wide, motion, prefs, close = { showFilters = false }) {
                 val changed = filters != it
                 filters = it
-                if (it.status == "废纸篓") leaveSelection()
                 showFilters = false
                 if (changed) scope.launch { gridState.scrollToItem(0) }
             }
             if (!wide && !selecting && selected != null && usingId == null && historyId == null && editingId == null) {
                 AlertDialog(onDismissRequest = { selectedId = null }, title = { Text(selected.name) },
-                    text = { FabricDetails(selected, model, edit = { editingId = selected.id },
-                        adjust = { usingId = selected.id }, copy = { copyingId = selected.id; editingId = 0L },
-                        source = entries.firstOrNull { it.id == selected.sourceId },
+                    text = { FabricDetails(selected, model, adjust = { usingId = selected.id },
+                        source = inventory.firstOrNull { it.id == selected.sourceId },
                         openSource = { selectedId = selected.sourceId },
                         history = { historyId = selected.id }) },
                     confirmButton = { TextButton(onClick = { selectedId = null }) { Text("关闭") } })
@@ -267,19 +272,19 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
     if (showBatch) {
         val selection = visible.filter { it.id in selectedIds }
-        BatchInventoryDialog(model, selection, (prefs.values("locations") + entries.map(Fabric::location)),
+        BatchInventoryDialog(model, selection, (prefs.values("locations") + inventory.map(Fabric::location)),
             dismiss = { showBatch = false }, completed = { count ->
                 showBatch = false
                 leaveSelection()
                 scope.launch { snack.showSnackbar("已更新 $count 项") }
             })
     }
-    entries.firstOrNull { it.id == historyId }?.let { fabric ->
+    inventory.firstOrNull { it.id == historyId }?.let { fabric ->
         key(fabric.id) {
-            UsageHistoryDialog(fabric, model, entries, openRelated = { selectedId = it; historyId = null }) { historyId = null }
+            UsageHistoryDialog(fabric, model, inventory, openRelated = { selectedId = it; historyId = null }) { historyId = null }
         }
     }
-    entries.firstOrNull { it.id == usingId }?.let { fabric ->
+    inventory.firstOrNull { it.id == usingId }?.let { fabric ->
         key(fabric.id) {
             StockDialog(fabric, model, prefs, close = { usingId = null }) { eventId, operation ->
                 usingId = null
@@ -305,7 +310,7 @@ internal fun FabricImage(model: InventoryModel, id: String, description: String,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Unit, adjust: () -> Unit, copy: () -> Unit,
+internal fun FabricDetails(fabric: Fabric, model: InventoryModel, adjust: () -> Unit,
                           source: Fabric?, openSource: () -> Unit,
                           history: () -> Unit, modifier: Modifier = Modifier, showName: Boolean = false) {
     val colors = MaterialTheme.colorScheme
@@ -320,7 +325,7 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val status = when {
-                    fabric.trashed -> " · 废纸篓"
+                    fabric.trashed -> " · 回收站"
                     fabric.archived -> " · 已归档"
                     fabric.isLowStock -> " · 低库存"
                     else -> ""
@@ -358,10 +363,6 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
             }
         }
         if (source != null) OutlinedButton(onClick = openSource) { Text("查看来源 · ${source.name}") }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!fabric.trashed) TextButton(onClick = edit) { Text("编辑资料") }
-            FabricActionsMenu(fabric, model, edit, adjust, copy, history)
-        }
     }
     val photos = fabric.photoIds
     photo?.takeIf { it in photos }?.let { id ->

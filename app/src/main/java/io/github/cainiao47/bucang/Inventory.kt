@@ -75,6 +75,26 @@ abstract class InventoryDao {
     @Query("SELECT MAX(id) FROM Usage WHERE fabricId = :id") abstract suspend fun latestEvent(id: Long): Long?
     @Query("DELETE FROM Usage") abstract suspend fun clearEvents()
     @Query("DELETE FROM Fabric") abstract suspend fun clearFabrics()
+
+    @Query("SELECT * FROM Fabric WHERE trashed = 1") abstract suspend fun recycledFabrics(): List<Fabric>
+    @Query("SELECT Usage.* FROM Usage INNER JOIN Fabric ON Fabric.id = Usage.fabricId WHERE Fabric.trashed = 1")
+    abstract suspend fun recycledEvents(): List<Usage>
+    @Query("UPDATE Fabric SET sourceId = NULL WHERE sourceId IN (SELECT id FROM Fabric WHERE trashed = 1)")
+    protected abstract suspend fun detachRecycledSources()
+    @Query("UPDATE Usage SET relatedId = NULL WHERE relatedId IN (SELECT id FROM Fabric WHERE trashed = 1)")
+    protected abstract suspend fun detachRecycledUsageLinks()
+    @Query("DELETE FROM Usage WHERE fabricId IN (SELECT id FROM Fabric WHERE trashed = 1)")
+    protected abstract suspend fun deleteRecycledEvents()
+    @Query("DELETE FROM Fabric WHERE trashed = 1")
+    protected abstract suspend fun deleteRecycledFabrics(): Int
+
+    @Transaction
+    open suspend fun purgeRecycleBin(): Int {
+        detachRecycledSources()
+        detachRecycledUsageLinks()
+        deleteRecycledEvents()
+        return deleteRecycledFabrics()
+    }
     @Insert abstract suspend fun insertAll(fabrics: List<Fabric>)
     @Insert abstract suspend fun restoreEvents(events: List<Usage>)
     @Insert abstract suspend fun add(fabric: Fabric): Long
