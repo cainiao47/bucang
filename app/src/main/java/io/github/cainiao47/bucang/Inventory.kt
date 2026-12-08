@@ -20,11 +20,24 @@ data class Fabric(
     @ColumnInfo(defaultValue = "''") val photos: String = "",
     val lowStockAt: Long? = null,
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    val widthMm: Long? = null,
+    val lengthMm: Long? = null,
+    @ColumnInfo(defaultValue = "''") val tags: String = "",
+    @ColumnInfo(defaultValue = "0") val trashed: Boolean = false,
+    val sourceId: Long? = null,
 ) {
     val measure: Measure get() = Measure.valueOf(unit)
     val balance: String get() = remaining?.let { "${measure.format(it)} ${measure.label}" } ?: "待测量"
     val photoIds: List<String> get() = photos.split(',').filter { it.isNotEmpty() }
     val isLowStock: Boolean get() = remaining?.let { stock -> lowStockAt?.let { stock in 1L..it } } == true
+
+    fun fitsDimensions(minWidth: Long?, minLength: Long?): Boolean {
+        if (minWidth == null && minLength == null) return true
+        val stock = remaining ?: return false
+        val length = if (measure == Measure.METRE) stock else lengthMm
+        return stock > 0 && (minWidth == null || (widthMm ?: 0) >= minWidth) &&
+            (minLength == null || (length ?: 0) >= minLength)
+    }
 }
 
 @Entity
@@ -37,6 +50,8 @@ data class Usage(
     @ColumnInfo(defaultValue = "'USE'") val operation: String = "USE",
     val after: Long? = null,
     val reverses: Long? = null,
+    @ColumnInfo(defaultValue = "''") val note: String = "",
+    val relatedId: Long? = null,
 ) {
     val result: Long? get() = if (operation == "USE") previous?.minus(quantity) else after
 }
@@ -62,16 +77,22 @@ abstract class InventoryDao {
     @Insert abstract suspend fun add(fabric: Fabric): Long
     @Insert abstract suspend fun record(usage: Usage): Long
     @Update abstract suspend fun update(fabric: Fabric)
-    @Query("UPDATE Fabric SET remaining = :value WHERE id = :id")
+    @Query("""UPDATE Fabric SET remaining = :value,
+        lengthMm = CASE WHEN unit = 'AREA' AND remaining IS NOT :value THEN NULL ELSE lengthMm END,
+        widthMm = CASE WHEN unit = 'AREA' AND remaining IS NOT :value THEN NULL ELSE widthMm END
+        WHERE id = :id""")
     protected abstract suspend fun setBalance(id: Long, value: Long)
 
-    @Query("UPDATE Fabric SET archived = :archived WHERE id = :id")
+    @Query("UPDATE Fabric SET trashed = :trashed WHERE id = :id")
+    abstract suspend fun setTrashed(id: Long, trashed: Boolean): Int
+
+    @Query("UPDATE Fabric SET archived = :archived WHERE id = :id AND trashed = 0")
     abstract suspend fun setArchived(id: Long, archived: Boolean): Int
 
-    @Query("UPDATE Fabric SET archived = :archived WHERE id IN (:ids) AND archived != :archived")
+    @Query("UPDATE Fabric SET archived = :archived WHERE id IN (:ids) AND archived != :archived AND trashed = 0")
     protected abstract suspend fun updateArchiveBatch(ids: List<Long>, archived: Boolean): Int
 
-    @Query("UPDATE Fabric SET location = :location WHERE id IN (:ids) AND location != :location")
+    @Query("UPDATE Fabric SET location = :location WHERE id IN (:ids) AND location != :location AND trashed = 0")
     protected abstract suspend fun updateLocationBatch(ids: List<Long>, location: String): Int
 
     @Transaction
@@ -87,14 +108,17 @@ abstract class InventoryDao {
         if (fabric.id == 0L) {
             add(fabric)
         } else {
-            val current = requireNotNull(find(fabric.id))
-            update(fabric.copy(unit = current.unit, remaining = current.remaining, archived = current.archived))
+            val current = requireNotNull(find(fabric.id)?.takeUnless(Fabric::trashed))
+            check(current.unit != Measure.AREA.name || current.remaining == fabric.remaining ||
+                (current.widthMm == fabric.widthMm && current.lengthMm == fabric.lengthMm))
+            update(fabric.copy(unit = current.unit, remaining = current.remaining, archived = current.archived,
+                sourceId = current.sourceId))
         }
     }
 
     @Transaction
-    open suspend fun adjust(id: Long, amount: Long, operation: String): Long? {
-        val fabric = find(id)?.takeUnless(Fabric::archived) ?: return null
+    open suspend fun adjust(id: Long, amount: Long, operation: String, note: String = ""): Long? {
+        val fabric = find(id)?.takeUnless { it.archived || it.trashed } ?: return null
         val before = fabric.remaining
         val next = when (operation) {
             "USE" -> if (before != null && amount in 1L..before) before - amount else return null
@@ -108,14 +132,36 @@ abstract class InventoryDao {
         }
         setBalance(id, next)
         return record(Usage(fabricId = id, quantity = amount, previous = before,
-            createdAt = System.currentTimeMillis(), operation = operation, after = next))
+            createdAt = System.currentTimeMillis(), operation = operation, after = next, note = note.trim().take(500)))
+    }
+
+    @Transaction
+    open suspend fun split(id: Long, amount: Long, name: String, widthMm: Long?, lengthMm: Long?, asArea: Boolean): Long? {
+        val source = find(id)?.takeUnless { it.trashed || it.archived } ?: return null
+        val before = source.remaining ?: return null
+        if (amount !in 1L..before || name.isBlank()) return null
+        val unit = if (asArea && source.measure == Measure.METRE) Measure.AREA else source.measure
+        val width = if (asArea) source.widthMm else widthMm
+        val length = if (asArea) amount else lengthMm
+        if (source.measure == Measure.METRE && source.widthMm != null && width != null && width > source.widthMm) return null
+        val balance = if (asArea) {
+            if (source.measure != Measure.METRE) return null
+            rectangleArea(length, width) ?: return null
+        } else amount
+        if (unit == Measure.AREA && !validRectangle(length, width, balance)) return null
+        val child = add(source.copy(id = 0, name = name.trim(), unit = unit.name, remaining = balance,
+            widthMm = width, lengthMm = length, sourceId = source.id, lowStockAt = null, dimensions = ""))
+        setBalance(id, before - amount)
+        record(Usage(fabricId = id, quantity = amount, previous = before, createdAt = System.currentTimeMillis(),
+            operation = "SPLIT", after = before - amount, relatedId = child))
+        return child
     }
 
     @Transaction
     open suspend fun undo(id: Long): Boolean {
         val used = event(id) ?: return false
         if (used.operation != "USE" || latestEvent(used.fabricId) != id || reversals(id) != 0) return false
-        val before = find(used.fabricId)?.takeUnless(Fabric::archived)?.remaining ?: return false
+        val before = find(used.fabricId)?.takeUnless { it.archived || it.trashed }?.remaining ?: return false
         if (before != used.result || used.quantity > Long.MAX_VALUE - before) return false
         val next = before + used.quantity
         setBalance(used.fabricId, next)
@@ -131,7 +177,7 @@ abstract class InventoryDao {
     abstract suspend fun renameLocation(previous: String, replacement: String)
 }
 
-@Database(entities = [Fabric::class, Usage::class], version = 3)
+@Database(entities = [Fabric::class, Usage::class], version = 4)
 abstract class InventoryDatabase : RoomDatabase() {
     abstract fun inventory(): InventoryDao
 }
@@ -152,5 +198,17 @@ val addArchiveAndThreshold = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE Fabric ADD COLUMN lowStockAt INTEGER")
         db.execSQL("ALTER TABLE Fabric ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+val addInventoryDetails = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Fabric ADD COLUMN widthMm INTEGER")
+        db.execSQL("ALTER TABLE Fabric ADD COLUMN lengthMm INTEGER")
+        db.execSQL("ALTER TABLE Fabric ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Fabric ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Fabric ADD COLUMN sourceId INTEGER")
+        db.execSQL("ALTER TABLE Usage ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Usage ADD COLUMN relatedId INTEGER")
     }
 }

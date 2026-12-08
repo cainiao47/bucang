@@ -1,10 +1,10 @@
 # 布仓
 
-布仓是纯安卓的离线布料台账，支持按米、匹、块或平方米登记，拍照、快速扣减、批量移动、归档以及 ZIP 和 WebDAV 备份。可从「设置 → 外观」选择固定或自定义配色，并给库存首页设置背景。0.7.2 让背景铺满库存区，保留卡片边距，并在上下与主题底色渐变衔接。
+布仓是纯安卓的离线布料台账，支持按米、匹、块或平方米登记，拍照、快速扣减、批量移动、归档以及 ZIP 和 WebDAV 备份。0.8.0 增加尺寸与标签筛选、带用途的用布记录、余料拆分、废纸篓和 CSV 盘点表。可从「设置 → 外观」自定义配色与库存背景。
 
 ## 在 Windows 上构建
 
-只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.7.2-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
+只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.8.0-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
 
 1. 在 Android Studio 打开 `H:\CodexSpace\Project\BuCang`。
 2. SDK Manager 安装 Android SDK Platform 35、Build Tools 35.0.0 和 Platform-Tools。做模拟器测试时再安装 Android Emulator 及系统镜像。
@@ -15,7 +15,7 @@
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.7.2 的应用版本码为 12，沿用 0.7.1 的数据库和备份格式，可导入 0.1.0 的备份。覆盖安装需要新旧 APK 使用同一签名。
+调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.8.0 的应用版本码为 13，覆盖安装会将数据库升级到版本 4。ZIP 备份格式为 3，可导入格式 1 和 2。覆盖安装需要新旧 APK 使用同一签名。
 
 ## 在电脑上怎么测
 
@@ -39,5 +39,7 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 | 桌面与布局 | 在手机和平板看封面、设置、用布界面。验证 Android 13+ 的主题图标。 |
 | 配色和使用记录 | 切换预设与自定义配色，核对浅色和深色下的标题栏、选中按钮和弹窗。打开条目的「使用记录」，核对时间和余量，撤销最近一次用布并返回详情。 |
 | 自定义背景 | 通过「设置 → 外观 → 自定义背景」选图。检查首页筛选区上方仍清晰，图片左右铺满且上下渐隐，横条、方块和宽屏详情易读。 |
+| 尺寸、余料与废纸篓 | 登记有幅宽的卷料和有长宽的余料。按尺寸筛选，拆一段整幅卷料按面积登记，核对扣减和来源，再移入废纸篓并恢复。 |
+| 盘点表 | 通过「设置 → 本地备份」导出 CSV，核对尺寸、标签、状态与来源编号。 |
 
 在未提供 WebDAV 测试账户和实体设备的情况下，相关验收保持待测。Windows 构建与运行可参考 [Android Emulator](https://developer.android.com/studio/run/managing-avds) 和 [真机调试](https://developer.android.com/studio/run/device)。

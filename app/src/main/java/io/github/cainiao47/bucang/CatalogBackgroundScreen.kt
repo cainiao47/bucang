@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -47,6 +48,7 @@ internal fun CatalogBackgroundLayer(store: CatalogBackgroundStore, options: Cata
     val background = MaterialTheme.colorScheme.background
     Box(modifier) {
         Image(picture, contentDescription = null, contentScale = ContentScale.Crop,
+            alignment = BiasAlignment(horizontalBias = 0f, verticalBias = options.vertical / 50f - 1f),
             modifier = Modifier.matchParentSize().alpha(options.opacity / 100f)
                 .blur(if (liveBlur) draftBlur.dp else 0.dp))
         Box(Modifier.matchParentSize().drawWithCache {
@@ -76,6 +78,7 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
     val scope = rememberCoroutineScope()
     var opacity by remember(options.opacity) { mutableFloatStateOf(options.opacity.toFloat()) }
     var blur by remember(options.blur) { mutableFloatStateOf(options.blur.toFloat()) }
+    var vertical by remember(options.vertical) { mutableFloatStateOf(options.vertical.toFloat()) }
     var busy by remember { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
@@ -111,7 +114,7 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
                                 style = MaterialTheme.typography.labelLarge)
                         }
                         Box(Modifier.fillMaxWidth().height(266.dp), contentAlignment = Alignment.Center) {
-                            CatalogBackgroundLayer(store, options.copy(opacity = opacity.roundToInt()),
+                            CatalogBackgroundLayer(store, options.copy(opacity = opacity.roundToInt(), vertical = vertical.roundToInt()),
                                 Modifier.matchParentSize(), blur.roundToInt())
                             if (options.hasImage && options.enabled) {
                                 CatalogBackgroundSample(Modifier.align(Alignment.TopCenter).padding(horizontal = 16.dp, vertical = 4.dp))
@@ -144,6 +147,11 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
                                 onValueChangeFinished = { store.setBlur(blur.roundToInt()) },
                                 modifier = Modifier.semantics { contentDescription = "模糊度" },
                                 valueRange = 0f..36f, enabled = !busy && options.enabled)
+                            Text("上下取景 ${vertical.roundToInt()}%")
+                            Slider(value = vertical, onValueChange = { vertical = it },
+                                onValueChangeFinished = { store.setVertical(vertical.roundToInt()) },
+                                modifier = Modifier.semantics { contentDescription = "背景上下取景" },
+                                valueRange = 0f..100f, enabled = !busy && options.enabled)
                         }
                     }
                     OutlinedButton(onClick = { confirmRemove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {

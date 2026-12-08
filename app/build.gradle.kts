@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.cainiao47.bucang"
         minSdk = 23
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.2"
+        versionCode = 13
+        versionName = "0.8.0"
     }
     buildFeatures {
         compose = true

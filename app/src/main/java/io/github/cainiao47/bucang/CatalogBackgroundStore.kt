@@ -26,6 +26,7 @@ internal data class CatalogBackgroundOptions(
     val opacity: Int,
     val blur: Int,
     val revision: Long = 0,
+    val vertical: Int = 50,
 )
 
 internal class CatalogBackgroundStore(private val context: Context) {
@@ -38,6 +39,7 @@ internal class CatalogBackgroundStore(private val context: Context) {
         enabled = preferences.getBoolean("enabled", true),
         opacity = preferences.getInt("opacity", 65).coerceIn(0, 100),
         blur = preferences.getInt("blur", 8).coerceIn(0, 36),
+        vertical = preferences.getInt("vertical", 50).coerceIn(0, 100),
     ))
     val options = state.asStateFlow()
 
@@ -56,6 +58,12 @@ internal class CatalogBackgroundStore(private val context: Context) {
         val blur = value.coerceIn(0, 36)
         preferences.edit().putInt("blur", blur).apply()
         state.value = state.value.copy(blur = blur)
+    }
+
+    fun setVertical(value: Int) {
+        val position = value.coerceIn(0, 100)
+        preferences.edit().putInt("vertical", position).apply()
+        state.value = state.value.copy(vertical = position)
     }
 
     suspend fun choose(uri: Uri) = withContext(Dispatchers.IO) {

@@ -62,7 +62,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
                 zip.closeEntry()
             }
             val data = JSONObject()
-                .put("format", 2).put("created", System.currentTimeMillis())
+                .put("format", 3).put("created", System.currentTimeMillis())
                 .put("fabrics", JSONArray(fabrics.map { it.encode() }))
                 .put("events", JSONArray(events.map { it.encode() }))
                 .put("settings", prefs).put("photos", photos)
@@ -96,16 +96,18 @@ internal class InventoryBackup(private val context: Context, private val model: 
                 }
             }
             val json = JSONObject(File(stage, "inventory.json").readText())
-            require(json.getInt("format") in 1..2) { "备份格式版本不受支持" }
+            require(json.getInt("format") in 1..3) { "备份格式版本不受支持" }
             val fabrics = json.getJSONArray("fabrics").objects().map { it.fabric() }
             val events = json.getJSONArray("events").objects().map { it.usage() }
-            val fabricIds = fabrics.map { it.id }.toSet()
+            val fabricsById = fabrics.associateBy(Fabric::id)
             val eventsById = events.associateBy { it.id }
-            require(fabricIds.size == fabrics.size && eventsById.size == events.size)
+            require(fabricsById.size == fabrics.size && eventsById.size == events.size)
+            require(fabrics.all { it.sourceId == null || (it.sourceId in fabricsById && it.sourceId < it.id) })
             val reversalIds = events.mapNotNull(Usage::reverses)
             require(reversalIds.size == reversalIds.toSet().size)
             require(events.all { event ->
-                event.fabricId in fabricIds && event.isConsistent(eventsById)
+                event.fabricId in fabricsById && event.isConsistent(eventsById) &&
+                    (event.operation != "SPLIT" || fabricsById[event.relatedId]?.sourceId == event.fabricId)
             })
             val expected = fabrics.flatMap { it.photoIds }.toSet()
             val hashes = json.getJSONObject("photos")
@@ -164,30 +166,38 @@ private fun Fabric.encode() = JSONObject().put("id", id).put("name", name)
     .put("unit", unit).putNullable("remaining", remaining).put("dimensions", dimensions)
     .put("notes", notes).put("photos", photos).putNullable("lowStockAt", lowStockAt)
     .put("archived", archived)
+    .putNullable("widthMm", widthMm).putNullable("lengthMm", lengthMm)
+    .put("tags", tags).put("trashed", trashed).putNullable("sourceId", sourceId)
 
 private fun JSONObject.fabric() = Fabric(getLong("id"), getString("name"), getString("category"),
     getString("type"), getString("location"), getString("aliases"), getString("unit"),
     optional("remaining"), getString("dimensions"), getString("notes"), getString("photos"),
-    optional("lowStockAt"), optBoolean("archived", false)).also {
+    optional("lowStockAt"), optBoolean("archived", false), optional("widthMm"), optional("lengthMm"),
+    optString("tags"), optBoolean("trashed"), optional("sourceId")).also {
     require(it.id > 0 && it.name.isNotBlank() && it.category in fabricTypes &&
         it.unit in Measure.entries.map(Measure::name) && (it.remaining ?: 0) >= 0 &&
-        (it.lowStockAt == null || it.lowStockAt > 0) && it.photoIds.all(idPattern::matches))
+        (it.lowStockAt == null || it.lowStockAt > 0) && it.photoIds.all(idPattern::matches) &&
+        (it.widthMm ?: 1) > 0 && (it.lengthMm ?: 1) > 0 &&
+        (it.measure != Measure.AREA || validRectangle(it.lengthMm, it.widthMm, it.remaining)))
 }
 
 private fun Usage.encode() = JSONObject().put("id", id).put("fabricId", fabricId)
     .put("quantity", quantity).putNullable("previous", previous).put("createdAt", createdAt)
     .put("operation", operation).putNullable("after", after).putNullable("reverses", reverses)
+    .put("note", note).putNullable("relatedId", relatedId)
 
 private fun JSONObject.usage() = Usage(getLong("id"), getLong("fabricId"), getLong("quantity"),
     optional("previous"), getLong("createdAt"), getString("operation"), optional("after"),
-    optional("reverses")).also {
+    optional("reverses"), optString("note"), optional("relatedId")).also {
     require(it.id > 0 && (it.previous ?: 0) >= 0 && (it.after ?: 0) >= 0 &&
-        it.operation in setOf("USE", "ADD", "COUNT", "UNDO"))
+        it.operation in setOf("USE", "ADD", "COUNT", "UNDO", "SPLIT") &&
+        ((it.operation == "SPLIT") == (it.relatedId != null)))
 }
 
 private fun Usage.isConsistent(events: Map<Long, Usage>): Boolean = when (operation) {
     "USE" -> previous != null && quantity in 1L..previous &&
         (after == null || after == previous - quantity) && reverses == null
+    "SPLIT" -> previous != null && quantity in 1L..previous && after == previous - quantity && reverses == null
     "COUNT" -> quantity >= 0 && after == quantity && reverses == null
     "ADD", "UNDO" -> {
         val starts = previous

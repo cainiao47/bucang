@@ -53,8 +53,10 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
     var quantity by rememberSaveable { mutableStateOf("") }
     var cm by rememberSaveable { mutableStateOf(false) }
     var useDimensions by rememberSaveable { mutableStateOf(false) }
-    var length by rememberSaveable { mutableStateOf("") }
-    var width by rememberSaveable { mutableStateOf("") }
+    var length by rememberSaveable { mutableStateOf(source?.lengthMm?.let(::formatCm).orEmpty()) }
+    var width by rememberSaveable { mutableStateOf(source?.widthMm?.let(::formatCm).orEmpty()) }
+    var tags by rememberSaveable { mutableStateOf(source?.tags.orEmpty()) }
+    var showExtras by rememberSaveable { mutableStateOf(item != null) }
     var pendingCamera by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -67,6 +69,11 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
     val unknown = if (useDimensions) length.isBlank() && width.isBlank() else quantity.isBlank()
     val lowStockAt = measure.parse(threshold)?.takeIf { it > 0 }
     val thresholdValid = threshold.isBlank() || lowStockAt != null
+    val widthMm = centimetres(width)
+    val lengthMm = if (measure == Measure.METRE) null else centimetres(length)
+    val sizeValid = (width.isBlank() || widthMm != null) &&
+        (measure == Measure.METRE || length.isBlank() || lengthMm != null) &&
+        (measure != Measure.AREA || validRectangle(lengthMm, widthMm, if (item != null) item.remaining else entered))
 
     fun import(uris: List<Uri>, after: () -> Unit = {}) {
         val candidates = uris.take(12 - photoIds.size)
@@ -111,14 +118,14 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
         }, ::discard, backEnabled = !busy) },
         bottomBar = { Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center) {
-            Button(enabled = !busy && name.isNotBlank() && thresholdValid &&
+            Button(enabled = !busy && name.isNotBlank() && thresholdValid && sizeValid &&
                 (item != null || unknown || entered != null), shape = catalogShape,
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 48.dp), onClick = {
                 busy = true
                 error = null
-                val measured = if (useDimensions && entered != null) "$length × $width cm" else ""
                 val fabric = Fabric(item?.id ?: 0L, name.trim(), category, type, location.trim(), aliases.trim(),
-                    unit, entered, dimensions.trim().ifEmpty { measured }, notes.trim(), ids, lowStockAt)
+                    unit, if (item != null) item.remaining else entered, dimensions.trim(), notes.trim(), ids, lowStockAt,
+                    widthMm = widthMm, lengthMm = lengthMm, tags = normalizeTags(tags))
                 scope.launch {
                     try {
                         model.dao.save(fabric)
@@ -230,16 +237,28 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                         }
                     }
                 }
-                HorizontalDivider()
-                OutlinedTextField(aliases, { aliases = it }, Modifier.fillMaxWidth(), label = { Text("型号或别名（选填）") }, singleLine = true)
-                OutlinedTextField(dimensions, { dimensions = it }, Modifier.fillMaxWidth(), label = { Text("登记尺寸或幅宽（选填）") },
-                    placeholder = { Text("如 150 cm 或 45 × 30 cm") }, singleLine = true)
-                OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("备注（选填）") })
-                OutlinedTextField(location, { location = it }, Modifier.fillMaxWidth(), label = { Text("存放位置（选填）") }, singleLine = true)
-                val locations = (prefs.values("locations") + occupiedLocations).filter(String::isNotBlank).distinct().sorted()
-                if (locations.isNotEmpty()) Choice("常用位置", locations, location) { location = it }
-                QuantityField(threshold, { threshold = it }, "低库存提醒（${measure.label}，选填）", !thresholdValid,
-                    modifier = Modifier.fillMaxWidth())
+                if (!sizeValid) Text("请核对长宽。面积库存的长宽乘积不能超过当前余量。", color = colors.error)
+                OutlinedButton(onClick = { showExtras = !showExtras }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (showExtras) "收起补充资料" else "展开补充资料")
+                }
+                if (showExtras) {
+                    OutlinedTextField(location, { location = it }, Modifier.fillMaxWidth(), label = { Text("存放位置（选填）") }, singleLine = true)
+                    val locations = (prefs.values("locations") + occupiedLocations).filter(String::isNotBlank).distinct().sorted()
+                    if (locations.isNotEmpty()) Choice("常用位置", locations, location) { location = it }
+                    if (!useDimensions) {
+                        QuantityField(width, { width = it }, "幅宽或单块宽度（厘米）",
+                            width.isNotBlank() && widthMm == null, modifier = Modifier.fillMaxWidth())
+                        if (measure != Measure.METRE) QuantityField(length, { length = it }, "剩余或单块长度（厘米）",
+                            length.isNotBlank() && lengthMm == null, modifier = Modifier.fillMaxWidth())
+                    }
+                    OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("标签（逗号分隔）") }, singleLine = true)
+                    OutlinedTextField(aliases, { aliases = it }, Modifier.fillMaxWidth(), label = { Text("型号或别名（选填）") }, singleLine = true)
+                    OutlinedTextField(dimensions, { dimensions = it }, Modifier.fillMaxWidth(), label = { Text("尺寸说明（选填）") },
+                        placeholder = { Text("可记不规则形状和原始尺寸") }, singleLine = true)
+                    OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("备注（选填）") })
+                    QuantityField(threshold, { threshold = it }, "低库存提醒（${measure.label}，选填）", !thresholdValid,
+                        modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }

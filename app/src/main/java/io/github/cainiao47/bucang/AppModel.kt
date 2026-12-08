@@ -33,7 +33,7 @@ internal fun InputStream.copyLimited(output: OutputStream, max: Long) {
 
 class InventoryModel(private val app: Application) : AndroidViewModel(app) {
     internal val db = Room.databaseBuilder(app, InventoryDatabase::class.java, "inventory.db")
-        .addMigrations(upgradeInventory, addArchiveAndThreshold).build()
+        .addMigrations(upgradeInventory, addArchiveAndThreshold, addInventoryDetails).build()
     val dao = db.inventory()
     val inventory = dao.observe().stateIn(viewModelScope, SharingStarted.Lazily, null)
     private val preferences = app.getSharedPreferences("preferences", Context.MODE_PRIVATE)

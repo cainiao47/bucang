@@ -152,20 +152,21 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
         Column(size, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(fabric.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (fabric.remaining == 0L) "已用完" else "库存：${fabric.balance}",
+            Text(if (fabric.remaining == 0L) "已用完" else fabric.balance,
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            val details = listOf(fabric.type.ifBlank { fabric.category }, fabric.location)
+            val details = listOf(fabric.location, fabric.type.ifBlank { fabric.category })
                 .filter(String::isNotBlank).joinToString(" · ")
             if (details.isNotEmpty()) Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(5.dp)) {
                 Text(details, Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (fabric.isLowStock && !fabric.archived) Text("低库存", color = colors.error, style = MaterialTheme.typography.labelSmall)
-            if (fabric.archived) Text("已归档", style = MaterialTheme.typography.labelSmall)
+            if (fabric.isLowStock && !fabric.archived && !fabric.trashed) Text("低库存", color = colors.error, style = MaterialTheme.typography.labelSmall)
+            if (fabric.trashed || fabric.archived) Text(if (fabric.trashed) "废纸篓" else "已归档", style = MaterialTheme.typography.labelSmall)
             if (selecting) Text(if (selected) "已选中" else "未选中", style = MaterialTheme.typography.labelSmall)
         }
     }
-    val canUse = !selecting && !fabric.archived && (fabric.remaining ?: 0L) > 0L
+    val canUse = !selecting && !fabric.archived && !fabric.trashed && fabric.remaining != 0L
+    val action = if (fabric.remaining == null) "补录" else "用布"
     OutlinedCard(onClick = open, modifier = modifier, shape = catalogShape,
         border = BorderStroke(1.dp, colors.outlineVariant),
         colors = CardDefaults.outlinedCardColors(containerColor = if (selected) colors.secondaryContainer else colors.surface)) {
@@ -176,11 +177,11 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
                 if (canUse) TextButton(onClick = use) {
                     CatalogIcon(R.drawable.ic_scissors, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("使用")
+                    Text(action)
                 }
             }
         } else Row(Modifier.fillMaxWidth().padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
-            thumb(Modifier.size(72.dp))
+            thumb(Modifier.size(80.dp))
             val thread = colors.primary.copy(alpha = 0.55f)
             Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(66.dp).drawWithCache {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
@@ -191,7 +192,7 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
             if (canUse) TextButton(onClick = use, contentPadding = PaddingValues(4.dp), modifier = Modifier.width(52.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CatalogIcon(R.drawable.ic_scissors, modifier = Modifier.size(20.dp))
-                    Text("使用", style = MaterialTheme.typography.labelSmall)
+                    Text(action, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

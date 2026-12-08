@@ -106,6 +106,15 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
             }
         }
     }
+    val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) work {
+            withContext(Dispatchers.IO) {
+                val stock = model.dao.allFabrics()
+                requireNotNull(context.contentResolver.openOutputStream(uri)).use { writeInventoryCsv(it, stock) }
+            }
+            message = "CSV 盘点表已导出"
+        }
+    }
 
 
     fun returnToIndex() {
@@ -243,6 +252,8 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 style = MaterialTheme.typography.bodyMedium)
                             SettingsLink("导出 ZIP", enabled = !busy) { export.launch("布仓备份_${timestamp()}.zip") }
+                            SettingsLink("导出 CSV 盘点表", summary = "当前库存和归档条目，可用表格软件打开。",
+                                enabled = !busy) { exportCsv.launch("布仓盘点_${timestamp()}.csv") }
                             SettingsLink("导入 ZIP", enabled = !busy) {
                                 import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
                             }
@@ -338,8 +349,9 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     pending?.let { data ->
         AlertDialog(onDismissRequest = { if (!busy) pending = null }, title = { Text("恢复备份") },
             text = { Text("备份时间 ${DateFormat.getDateTimeInstance().format(Date(data.created))}\n" +
-                "${data.fabrics.size} 条布料、${data.photoCount} 张照片\n\n" +
-                "恢复会替换当前库存和偏好。布仓会先保留当前数据的恢复前备份。") },
+                "${data.fabrics.size} 条布料（废纸篓 ${data.fabrics.count(Fabric::trashed)} 条）\n" +
+                "${data.photoCount} 张照片、${data.events.size} 条库存流水\n\n" +
+                "恢复会替换当前库存与配色等偏好，同时保留一份恢复前备份。自定义背景图片保存在当前设备。") },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
                     work {
