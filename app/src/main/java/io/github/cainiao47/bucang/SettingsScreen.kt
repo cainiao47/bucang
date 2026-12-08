@@ -247,14 +247,15 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                 }
                             }
                         }
-                        SettingsPage.Backup -> SettingsSection {
-                            if (recent > 0) Text("最近备份 ${DateFormat.getDateTimeInstance().format(Date(recent))}",
-                                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                style = MaterialTheme.typography.bodyMedium)
-                            SettingsLink("导出 ZIP", enabled = !busy) { export.launch("布仓备份_${timestamp()}.zip") }
-                            SettingsLink("导出 CSV 盘点表", summary = "当前库存和归档条目，可用表格软件打开。",
-                                enabled = !busy) { exportCsv.launch("布仓盘点_${timestamp()}.csv") }
-                            SettingsLink("导入 ZIP", enabled = !busy) {
+                        SettingsPage.Backup -> {
+                            SettingsSection("备份与恢复") {
+                                if (recent > 0) Text("最近备份 ${DateFormat.getDateTimeInstance().format(Date(recent))}",
+                                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.bodyMedium)
+                                SettingsLink("完整备份（ZIP）", summary = "保存布料、照片、流水和应用偏好。", enabled = !busy) {
+                                    export.launch("布仓备份_${timestamp()}.zip")
+                            }
+                            SettingsLink("从 ZIP 恢复", enabled = !busy) {
                                 import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
                             }
                             SettingsLink("恢复上次导入前库存",
@@ -264,6 +265,11 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                         File(context.filesDir, "before-restore.zip").inputStream().use { model.backup.read(it) }
                                     }
                                 }
+                            }
+                            }
+                            SettingsSection("导出盘点表") {
+                                SettingsLink("导出盘点表（CSV）", summary = "在 Excel 或 WPS 中查看、统计和打印库存。",
+                                    enabled = !busy) { exportCsv.launch("布仓盘点_${timestamp()}.csv") }
                             }
                         }
                         SettingsPage.WebDav -> SettingsSection {

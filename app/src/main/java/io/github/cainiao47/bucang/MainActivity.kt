@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -24,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -88,14 +86,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>) {
     var query by rememberSaveable { mutableStateOf("") }
-    var status by rememberSaveable { mutableStateOf("在库与待测量") }
-    var category by rememberSaveable { mutableStateOf("全部") }
-    var storage by rememberSaveable { mutableStateOf("全部") }
-    var unitFilter by rememberSaveable { mutableStateOf("全部") }
-    var tagFilter by rememberSaveable { mutableStateOf("") }
-    var minimumWidth by rememberSaveable { mutableStateOf("") }
-    var minimumLength by rememberSaveable { mutableStateOf("") }
-    var order by rememberSaveable { mutableStateOf("最新录入") }
+    var filters by rememberSaveable(stateSaver = CatalogFilters.Saver) { mutableStateOf(CatalogFilters()) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var selecting by rememberSaveable { mutableStateOf(false) }
     var markedIds by rememberSaveable { mutableStateOf(longArrayOf()) }
@@ -112,50 +103,9 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     val scope = rememberCoroutineScope()
     val selected = entries.firstOrNull { it.id == selectedId }
     val nameOrder = remember { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
-    val visible = remember(entries, query, category, storage, status, unitFilter, order, tagFilter, minimumWidth, minimumLength) {
-        val terms = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
-        val minW = centimetres(minimumWidth)
-        val minL = centimetres(minimumLength)
-        val matches = entries.filter { fabric ->
-            val balanceMatches = when (status) {
-                "已归档" -> fabric.archived
-                "已用完" -> !fabric.archived && fabric.remaining == 0L
-                "待测量" -> !fabric.archived && fabric.remaining == null
-                "低库存" -> !fabric.archived && fabric.isLowStock
-                "全部未归档" -> !fabric.archived
-                "废纸篓" -> fabric.trashed
-                else -> !fabric.archived && fabric.remaining != 0L
-            }
-            (fabric.trashed == (status == "废纸篓")) && balanceMatches &&
-                (minimumWidth.isBlank() || minW != null) && (minimumLength.isBlank() || minL != null) &&
-                fabric.fitsDimensions(minW, minL) &&
-                (tagFilter.isBlank() || fabric.tags.split('、').any { it.equals(tagFilter, true) }) &&
-                (category == "全部" || fabric.category == category) &&
-                (storage == "全部" || fabric.location == storage) &&
-                (unitFilter == "全部" || fabric.measure.label == unitFilter) && terms.all { term ->
-                    listOf(fabric.name, fabric.category, fabric.type, fabric.location, fabric.aliases, fabric.notes,
-                        fabric.tags, fabric.dimensions)
-                        .any { it.contains(term, ignoreCase = true) }
-                }
-        }
-        when (order) {
-            "名称" -> matches.sortedWith { left, right -> nameOrder.compare(left.name, right.name) }
-            "低库存优先" -> matches.sortedByDescending(Fabric::isLowStock)
-            else -> matches
-        }
-    }
-    val activeFilters = listOfNotNull(
-        category.takeUnless { it == "全部" }?.let { "分类 · $it" to { category = "全部" } },
-        storage.takeUnless { it == "全部" }?.let { "位置 · $it" to { storage = "全部" } },
-        unitFilter.takeUnless { it == "全部" }?.let { "单位 · $it" to { unitFilter = "全部" } },
-        status.takeUnless { it == "在库与待测量" }?.let { it to { status = "在库与待测量" } },
-        order.takeUnless { it == "最新录入" }?.let { it to { order = "最新录入" } },
-        tagFilter.takeIf(String::isNotBlank)?.let { "标签 · $it" to { tagFilter = "" } },
-        minimumWidth.takeIf(String::isNotBlank)?.let { "宽 ≥ $it cm" to { minimumWidth = "" } },
-        minimumLength.takeIf(String::isNotBlank)?.let { "长 ≥ $it cm" to { minimumLength = "" } },
-    )
-    val filtersActive = activeFilters.isNotEmpty()
-    val knownTags = remember(entries) { entries.flatMap { it.tags.split('、') }.filter(String::isNotBlank).distinct().sorted() }
+    val visible = remember(entries, query, filters, nameOrder) { filters.matching(entries, query, nameOrder) }
+    val activeFilters = remember(filters) { filters.removable() }
+    val motion = prefs.optBoolean("motion", true)
 
     val visibleIds = remember(visible) { visible.map(Fabric::id).toSet() }
     val selectedIds = remember(visibleIds, markedIds) { markedIds.filter { it in visibleIds }.toSet() }
@@ -198,8 +148,8 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 TextButton(onClick = { showBatch = true }, enabled = selectedIds.isNotEmpty()) { Text("批量操作") }
                 TextButton(onClick = ::leaveSelection) { Text("取消") }
             } else {
-                Surface(Modifier.padding(end = 16.dp), shape = RoundedCornerShape(11.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant, shadowElevation = 2.dp) {
+                Surface(Modifier.padding(end = 16.dp), shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 2.dp) {
                     IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "设置") }
                 }
             }
@@ -213,20 +163,17 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
             Row(Modifier.fillMaxSize().padding(end = if (wide) catalogInset else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(catalogInset)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    OutlinedTextField(query, { query = it },
-                        Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset),
-                        placeholder = { Text("搜索布料、型号或位置") }, leadingIcon = { Icon(Icons.Default.Search, "搜索") },
-                        shape = catalogShape, singleLine = true)
+                    CatalogSearch(query, { query = it },
+                        Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset), motion)
                     FlowRow(Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset).padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilterChip(showFilters || filtersActive || order != "最新录入", { showFilters = !showFilters },
-                            label = { Text("筛选") }, leadingIcon = {
-                                CatalogIcon(R.drawable.ic_filter, modifier = Modifier.size(18.dp))
-                            }, modifier = Modifier.align(Alignment.CenterVertically))
-                        CatalogViewSwitch(grid) { model.preference("catalog-grid", it) }
+                        CatalogFilterButton(activeFilters.size, Modifier.align(Alignment.CenterVertically)) {
+                            showFilters = true
+                        }
+                        CatalogViewSwitch(grid, motion) { model.preference("catalog-grid", it) }
                         Text("${visible.size} 项", Modifier.align(Alignment.CenterVertically),
                             style = MaterialTheme.typography.bodySmall)
-                        if (!selecting && visible.isNotEmpty() && status != "废纸篓") {
+                        if (!selecting && visible.isNotEmpty() && filters.status != "废纸篓") {
                             TextButton(onClick = { selectedId = null; selecting = true }) { Text("多选") }
                         }
                     }
@@ -235,51 +182,17 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         contentPadding = PaddingValues(start = catalogInset, end = catalogEndInset),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(activeFilters.size) { index ->
-                            val (label, clear) = activeFilters[index]
-                            InputChip(selected = true, onClick = clear, label = { Text(label) }, trailingIcon = { Text("×") })
+                            val (label, remaining) = activeFilters[index]
+                            CatalogFilterToken(label) { filters = remaining }
                         }
                     }
-                    val filters: @Composable () -> Unit = {
-                        Column(Modifier.padding(start = catalogInset, end = catalogEndInset)
-                            .heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Choice("分类", listOf("全部") + fabricTypes.keys, category) { category = it }
-                                Choice("位置", listOf("全部") + entries.map { it.location }.filter(String::isNotBlank).distinct().sorted(),
-                                    storage) { storage = it }
-                                Choice("状态", listOf("在库与待测量", "低库存", "已用完", "待测量", "全部未归档", "已归档", "废纸篓"),
-                                    status) { status = it; if (it == "废纸篓") leaveSelection() }
-                                Choice("单位", listOf("全部") + Measure.entries.map(Measure::label), unitFilter) { unitFilter = it }
-                                if (knownTags.isNotEmpty()) Choice("标签", (listOf("") + knownTags),
-                                    tagFilter) { tagFilter = it }
-                                Choice("排序", listOf("最新录入", "名称", "低库存优先"), order) { order = it }
-                                if (filtersActive || order != "最新录入") TextButton(onClick = {
-                                    category = "全部"
-                                    storage = "全部"
-                                    unitFilter = "全部"
-                                    status = "在库与待测量"
-                                    order = "最新录入"
-                                    tagFilter = ""
-                                    minimumWidth = ""
-                                    minimumLength = ""
-                                }) { Text("重置") }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuantityField(minimumWidth, { minimumWidth = it }, "最小宽度 cm",
-                                    minimumWidth.isNotBlank() && centimetres(minimumWidth) == null, Modifier.weight(1f))
-                                QuantityField(minimumLength, { minimumLength = it }, "最小长度 cm",
-                                    minimumLength.isNotBlank() && centimetres(minimumLength) == null, Modifier.weight(1f))
-                            }
-                        }
-                    }
-                    if (prefs.optBoolean("motion", true)) AnimatedVisibility(showFilters) { filters() }
-                    else if (showFilters) filters()
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         CatalogBackgroundLayer(model.catalogBackground, background, Modifier.matchParentSize())
                         LazyVerticalGrid(if (grid && spacious) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(start = catalogInset, end = catalogEndInset,
-                                top = 4.dp, bottom = if (selecting) 8.dp else 86.dp),
+                            contentPadding = PaddingValues(start = catalogInset, end = if (wide) 5.dp else catalogEndInset,
+                                top = 8.dp, bottom = if (selecting) 12.dp else 86.dp),
                             modifier = Modifier.fillMaxSize()) {
                             if (visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                                 val hint = if (entries.isEmpty()) "还没有布料。点右下角新增。" else "没有符合条件的布料。"
@@ -296,9 +209,11 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                 else TextButton(onClick = toggleAll) { Text(label) }
                             }
                             items(visible, key = { it.id }) { fabric ->
-                                CatalogFabricCard(model, fabric, grid, selecting, fabric.id in selectedIds,
+                                val position = if (motion) Modifier.animateItem(
+                                    fadeInSpec = tween(155), placementSpec = tween(220), fadeOutSpec = tween(120)) else Modifier
+                                CatalogFabricCard(model, fabric, grid, selecting, fabric.id in selectedIds, motion,
                                     modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
-                                        else Modifier,
+                                        .then(position) else position,
                                     open = { if (selecting) toggleSelection(fabric.id) else selectedId = fabric.id },
                                     use = { usingId = fabric.id })
                             }
@@ -318,6 +233,13 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                             history = { historyId = selected.id }, showName = true, modifier = Modifier.padding(16.dp))
                     }
                 }
+            }
+            if (showFilters) CatalogFilterPanel(filters, entries, query, nameOrder, wide, motion, close = { showFilters = false }) {
+                val changed = filters != it
+                filters = it
+                if (it.status == "废纸篓") leaveSelection()
+                showFilters = false
+                if (changed) scope.launch { gridState.scrollToItem(0) }
             }
             if (!wide && !selecting && selected != null && usingId == null && historyId == null && editingId == null) {
                 AlertDialog(onDismissRequest = { selectedId = null }, title = { Text(selected.name) },
