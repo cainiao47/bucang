@@ -1,4 +1,5 @@
 .gradle/
+.android-tooling/
 .kotlin/
 .idea/
 *.iml

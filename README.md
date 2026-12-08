@@ -1,22 +1,42 @@
 # 布仓
 
-布仓是一个离线 Android 布料台账。当前开发版本支持登记布料、按名称和别名搜索、用量扣减和查看记录。库存数据保存在设备本地。
+布仓是纯安卓的离线布料台账，支持按米、匹、块或平方米登记，拍照、快速扣减、批量移动、归档以及 ZIP 和 WebDAV 备份。0.5.0 统一冷灰靛蓝与暖灰橄榄绿的深浅配色，调整设置和布料详情，并将使用记录放入条目详情的独立窗口。
 
-## 当前功能
+## 在 Windows 上构建
 
-- 面料、里料和衬料分类，支持登记型号、别名及存放位置。
-- 按米、匹、块或平方米计量，支持余量未知和筛选已用完条目。
-- 扣减前显示剩余量，Room 事务同时更新余量和用量记录。
-- 窄窗口用网格和弹窗，宽窗口显示库存与详情双栏。
+只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.5.0-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
 
-照片、备份恢复及 WebDAV 属于后续开发。最低 API 23 尚待设备验证。
+1. 在 Android Studio 打开 `H:\CodexSpace\Project\BuCang`。
+2. SDK Manager 安装 Android SDK Platform 35、Build Tools 35.0.0 和 Platform-Tools。做模拟器测试时再安装 Android Emulator 及系统镜像。
+3. 在 **Settings → Build, Execution, Deployment → Build Tools → Gradle** 选择 Gradle 8.9 和 JDK 17。当前仓库使用单独安装的 Gradle。
+4. 在项目根目录运行以下命令。Gradle 需要首次下载插件和依赖。
 
-## 构建
-
-使用 JDK 17、Gradle 8.9 和 Android SDK 35。可在 Android Studio 打开项目，也可在项目根目录运行以下命令。
-
-```sh
+```powershell
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.5.0 的应用版本码为 6，沿用 0.4.0 的数据库和备份格式，可导入 0.1.0 的备份。覆盖安装需要新旧 APK 使用同一签名。
+
+## 在电脑上怎么测
+
+- **界面和尺寸：** Android Studio 的 Device Manager 建一个 API 35 的 Pixel 手机和一个平板或可调整大小的设备。点 Run 即可从电脑操作，检查竖屏、横屏、分屏、大字体和深浅色。最低兼容性再用 API 23 的镜像做冷启动和录入验证。
+- **真实相机、照片和文件：** 用 USB 连接一台 Android 手机，在手机的开发者选项打开 USB 调试并确认电脑的调试授权。Android Studio 选择该设备后点 Run，也可用 Running Devices 在电脑操作真机。
+- **磁盘位置：** SDK Location 可选 `H:\Android\Sdk`。在启动 Android Studio 前，将用户环境变量 `ANDROID_AVD_HOME` 设置为 `H:\Android\avd`，将 `GRADLE_USER_HOME` 设为 `H:\Android\gradle`。Windows 模拟器使用 Windows Hypervisor Platform，先确认 BIOS 虚拟化可用。
+
+### 首轮验收
+
+| 场景 | 要看到的结果 |
+|---|---|
+| 录入和重启 | 新建 2.35 米的衬料，编辑位置和说明，重启后仍在。 |
+| 用量及边界 | 用掉 35 厘米剩 2 米，撤销一次；超过余量时不能提交。 |
+| 多单位 | 按匹、块录入整数，按 45 × 30 cm 录入得到 0.135 m²。 |
+| 低库存与归档 | 设置 2 米提醒，扣到 2 米后可在低库存筛选中找到；归档后从默认列表隐藏，移出归档后余量和流水仍在。 |
+| 复制资料与查找 | 复制一款布料并填写新余量，原条目余量不变；用跨字段关键词及单位筛选找到两条记录。 |
+| 批量操作 | 筛选后全选当前结果，批量移动位置和归档。验证筛选外条目不受影响，取消操作无变更，归档后可批量移出。 |
+| 照片 | 相册选多图，拍照，设封面和打开大图；横屏或回到库存仍可查看。 |
+| 备份 | 导出含照片和用量的 ZIP，导入时先确认数量；损坏文件不得清空原库存。 |
+| WebDAV | 自备 HTTPS 服务端，测试连接、上传、历史列表、下载恢复和错误密码。 |
+| 桌面与布局 | 在手机和平板看封面、设置、用布界面。验证 Android 13+ 的主题图标。 |
+| 配色和使用记录 | 切换四种配色，核对设置标题栏、选中按钮和弹窗的颜色。打开条目后进入「使用记录」，核对时间和余量，撤销最近一次用布并返回详情。 |
+
+在未提供 WebDAV 测试账户和实体设备的情况下，相关验收保持待测。Windows 构建与运行可参考 [Android Emulator](https://developer.android.com/studio/run/managing-avds) 和 [真机调试](https://developer.android.com/studio/run/device)。
