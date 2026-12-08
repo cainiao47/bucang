@@ -3,6 +3,9 @@ package io.github.cainiao47.bucang
 import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +20,8 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 private val idPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+private val backupSnapshotLock = Mutex()
+private const val MAX_BACKUP_PHOTOS = 20_000
 private const val MANIFEST_LIMIT = 16L * 1024 * 1024
 private const val BACKUP_LIMIT = 512L * 1024 * 1024
 
@@ -44,8 +49,13 @@ internal class InventoryBackup(private val context: Context, private val model: 
     private val dao get() = model.dao
 
     suspend fun write(output: OutputStream) = withContext(Dispatchers.IO) {
+        backupSnapshotLock.withLock { writeSnapshot(output) }
+    }
+
+    private suspend fun writeSnapshot(output: OutputStream) {
         val (fabrics, events) = model.db.withTransaction { dao.allFabrics() to dao.allEvents() }
         val ids = fabrics.flatMap { it.photoIds }.distinct()
+        require(ids.size <= MAX_BACKUP_PHOTOS) { "备份最多可包含 20,000 张照片" }
         val prefs = model.prefs()
         val photos = JSONObject()
         var total = 0L
@@ -62,7 +72,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
                 zip.closeEntry()
             }
             val data = JSONObject()
-                .put("format", 3).put("created", System.currentTimeMillis())
+                .put("format", 4).put("created", System.currentTimeMillis())
                 .put("fabrics", JSONArray(fabrics.map { it.encode() }))
                 .put("events", JSONArray(events.map { it.encode() }))
                 .put("settings", prefs).put("photos", photos)
@@ -74,62 +84,73 @@ internal class InventoryBackup(private val context: Context, private val model: 
         }
     }
 
-    suspend fun read(input: InputStream): PreparedBackup = withContext(Dispatchers.IO) {
-        val stage = File(context.cacheDir, "restore-${UUID.randomUUID()}").apply { check(mkdir()) }
-        try {
-            var total = 0L
-            val seen = mutableSetOf<String>()
-            ZipInputStream(input).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val name = entry.name
-                    val manifest = name == "inventory.json"
-                    val id = name.removePrefix("photos/")
-                    require(!entry.isDirectory && (manifest || (name.startsWith("photos/") && idPattern.matches(id))))
-                    require(seen.add(name) && seen.size <= 20001)
-                    val target = File(stage, if (manifest) name else id)
-                    target.outputStream().use {
-                        zip.copyLimited(it, minOf(BACKUP_LIMIT - total, if (manifest) MANIFEST_LIMIT else PHOTO_LIMIT))
-                    }
-                    total += target.length()
-                    zip.closeEntry()
-                }
-            }
-            val json = JSONObject(File(stage, "inventory.json").readText())
-            require(json.getInt("format") in 1..3) { "备份格式版本不受支持" }
-            val fabrics = json.getJSONArray("fabrics").objects().map { it.fabric() }
-            val events = json.getJSONArray("events").objects().map { it.usage() }
-            val fabricsById = fabrics.associateBy(Fabric::id)
-            val eventsById = events.associateBy { it.id }
-            require(fabricsById.size == fabrics.size && eventsById.size == events.size)
-            require(fabrics.all { it.sourceId == null || (it.sourceId in fabricsById && it.sourceId < it.id) })
-            val reversalIds = events.mapNotNull(Usage::reverses)
-            require(reversalIds.size == reversalIds.toSet().size)
-            require(events.all { event ->
-                event.fabricId in fabricsById && event.isConsistent(eventsById) &&
-                    (event.operation != "SPLIT" || fabricsById[event.relatedId]?.sourceId == event.fabricId)
-            })
-            val expected = fabrics.flatMap { it.photoIds }.toSet()
-            val hashes = json.getJSONObject("photos")
-            require(expected == hashes.keys().asSequence().toSet())
-            require(seen == expected.mapTo(mutableSetOf("inventory.json")) { "photos/$it" })
-            for (id in expected) {
-                require(idPattern.matches(id) && hashes.getString(id) == fileHash(File(stage, id))) {
-                    "照片校验失败"
-                }
-            }
-            PreparedBackup(stage, fabrics, events, json.getJSONObject("settings"), expected.size, json.getLong("created"))
-        } catch (e: Exception) {
-            stage.deleteRecursively()
-            throw e
+    suspend fun read(input: InputStream): PreparedBackup {
+        val stage = File(context.cacheDir, "restore-${UUID.randomUUID()}")
+        return try {
+            withContext(Dispatchers.IO) { readSnapshot(input, stage) }
+        } catch (failure: Exception) {
+            withContext(NonCancellable + Dispatchers.IO) { stage.deleteRecursively() }
+            throw failure
         }
     }
 
+    private fun readSnapshot(input: InputStream, stage: File): PreparedBackup {
+        check(stage.mkdir())
+        var total = 0L
+        val seen = mutableSetOf<String>()
+        ZipInputStream(input).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val name = entry.name
+                val manifest = name == "inventory.json"
+                val id = name.removePrefix("photos/")
+                require(!entry.isDirectory && (manifest || (name.startsWith("photos/") && idPattern.matches(id))))
+                require(seen.add(name) && seen.size <= MAX_BACKUP_PHOTOS + 1)
+                val target = File(stage, if (manifest) name else id)
+                target.outputStream().use {
+                    zip.copyLimited(it, minOf(BACKUP_LIMIT - total, if (manifest) MANIFEST_LIMIT else PHOTO_LIMIT))
+                }
+                total += target.length()
+                zip.closeEntry()
+            }
+        }
+        val json = JSONObject(File(stage, "inventory.json").readText())
+        require(json.getInt("format") == 4) { "备份格式版本不受支持" }
+        val fabrics = json.getJSONArray("fabrics").objects().map { it.fabric() }
+        val events = json.getJSONArray("events").objects().map { it.usage() }
+        val fabricsById = fabrics.associateBy(Fabric::id)
+        val eventsById = events.associateBy { it.id }
+        require(fabricsById.size == fabrics.size && eventsById.size == events.size)
+        require(fabrics.all { it.sourceId == null || (it.sourceId in fabricsById && it.sourceId < it.id) })
+        val reversalIds = events.mapNotNull(Usage::reverses)
+        require(reversalIds.size == reversalIds.toSet().size)
+        require(events.all { event ->
+            event.fabricId in fabricsById && event.isConsistent(eventsById) &&
+                (event.operation != "SPLIT" || fabricsById[event.relatedId]?.sourceId == event.fabricId)
+        })
+        val expected = fabrics.flatMap { it.photoIds }.toSet()
+        val hashes = json.getJSONObject("photos")
+        require(expected == hashes.keys().asSequence().toSet())
+        require(seen == expected.mapTo(mutableSetOf("inventory.json")) { "photos/$it" })
+        for (id in expected) {
+            require(idPattern.matches(id) && hashes.getString(id) == fileHash(File(stage, id))) {
+                "照片校验失败"
+            }
+        }
+        return PreparedBackup(stage, fabrics, events, json.getJSONObject("settings"), expected.size, json.getLong("created"))
+    }
+
     suspend fun apply(data: PreparedBackup) = withContext(Dispatchers.IO) {
+        backupSnapshotLock.withLock {
+            withContext(NonCancellable) { restoreSnapshot(data) }
+        }
+    }
+
+    private suspend fun restoreSnapshot(data: PreparedBackup) {
         val rollback = File(context.filesDir, "before-restore.zip")
         val pending = File(context.filesDir, "before-restore.tmp")
         try {
-            pending.outputStream().use { write(it) }
+            pending.outputStream().use { writeSnapshot(it) }
             check(pending.renameTo(rollback)) { "无法保存恢复前备份" }
         } finally { pending.delete() }
 
@@ -149,8 +170,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
                 dao.restoreEvents(data.events)
             }
         } catch (e: Exception) {
-            // Leave newly staged files available if cancellation arrived at the commit boundary.
-            if (e !is kotlinx.coroutines.CancellationException) replacements.values.forEach { model.photo(it).delete() }
+            replacements.values.forEach { model.photo(it).delete() }
             throw e
         }
         model.replacePrefs(data.prefs)
@@ -167,14 +187,14 @@ private fun Fabric.encode() = JSONObject().put("id", id).put("name", name)
     .put("notes", notes).put("photos", photos).putNullable("lowStockAt", lowStockAt)
     .put("archived", archived)
     .putNullable("widthMm", widthMm).putNullable("lengthMm", lengthMm)
-    .put("tags", tags).put("trashed", trashed).putNullable("sourceId", sourceId)
+    .put("tags", tags).put("trashed", trashed).putNullable("sourceId", sourceId).put("origin", origin)
 
 private fun JSONObject.fabric() = Fabric(getLong("id"), getString("name"), getString("category"),
     getString("type"), getString("location"), getString("aliases"), getString("unit"),
     optional("remaining"), getString("dimensions"), getString("notes"), getString("photos"),
     optional("lowStockAt"), optBoolean("archived", false), optional("widthMm"), optional("lengthMm"),
-    optString("tags"), optBoolean("trashed"), optional("sourceId")).also {
-    require(it.id > 0 && it.name.isNotBlank() && it.category in fabricTypes &&
+    optString("tags"), optBoolean("trashed"), optional("sourceId"), getString("origin")).also {
+    require(it.id > 0 && it.name.isNotBlank() && it.origin in fabricOrigins && it.category in fabricTypes &&
         it.unit in Measure.entries.map(Measure::name) && (it.remaining ?: 0) >= 0 &&
         (it.lowStockAt == null || it.lowStockAt > 0) && it.photoIds.all(idPattern::matches) &&
         (it.widthMm ?: 1) > 0 && (it.lengthMm ?: 1) > 0 &&

@@ -25,7 +25,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal val backupName = Regex("bucang-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\\.zip")
+internal val backupName = Regex("bucang-(?:auto-[0-9a-f]{8}-)?[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\\.zip")
+
+internal fun webDavBackupChild(root: HttpUrl, href: String): String? {
+    val child = root.resolve(href.trim()) ?: return null
+    if (child.scheme != root.scheme || child.host != root.host || child.port != root.port ||
+        child.username.isNotEmpty() || child.password.isNotEmpty() || child.query != null || child.fragment != null ||
+        child.pathSegments.dropLast(1) != root.pathSegments.dropLast(1)) return null
+    return child.pathSegments.last().takeIf(backupName::matches)
+}
 
 internal data class DavSettings(val address: String, val user: String, val password: String, val folder: String) {
     fun root(): HttpUrl {
@@ -98,7 +106,8 @@ internal class DavClient(context: Context) {
 
     suspend fun list(config: DavSettings): List<String> = withContext(Dispatchers.IO) {
         val body = """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
-        val req = request(config, config.root()).header("Depth", "1")
+        val root = config.root()
+        val req = request(config, root).header("Depth", "1")
             .method("PROPFIND", body.toRequestBody("application/xml; charset=utf-8".toMediaType())).build()
         client.newCall(req).execute().use { result ->
             result.checkStatus()
@@ -110,8 +119,7 @@ internal class DavClient(context: Context) {
             val names = mutableSetOf<String>()
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
                 if (parser.eventType == XmlPullParser.START_TAG && parser.name == "href" && parser.namespace == "DAV:") {
-                    val name = parser.nextText().substringBefore('?').substringAfterLast('/')
-                    if (backupName.matches(name)) names.add(name)
+                    webDavBackupChild(root, parser.nextText())?.let(names::add)
                 }
             }
             names.sortedDescending()
@@ -123,8 +131,8 @@ internal class DavClient(context: Context) {
         val temporary = entry(config, "$name.partial")
         val target = entry(config, name)
         val contents = file.asRequestBody(zipType)
-        client.newCall(request(config, temporary).put(contents).build()).execute().use { it.checkStatus() }
         try {
+            client.newCall(request(config, temporary).put(contents).build()).execute().use { it.checkStatus() }
             val move = request(config, temporary).header("Destination", target.toString()).header("Overwrite", "F")
                 .method("MOVE", null).build()
             client.newCall(move).execute().use { result ->
@@ -145,6 +153,13 @@ internal class DavClient(context: Context) {
             target.outputStream().use { out ->
                 requireNotNull(result.body).byteStream().use { it.copyLimited(out, 520L * 1024 * 1024) }
             }
+        }
+    }
+
+    suspend fun deleteAutomatic(config: DavSettings, name: String, owned: Regex) = withContext(Dispatchers.IO) {
+        require(backupName.matches(name) && owned.matches(name))
+        client.newCall(request(config, entry(config, name)).delete().build()).execute().use {
+            if (it.code != 404) it.checkStatus()
         }
     }
 }

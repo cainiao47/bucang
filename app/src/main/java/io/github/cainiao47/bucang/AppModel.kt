@@ -3,10 +3,15 @@ package io.github.cainiao47.bucang
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +24,13 @@ import java.io.OutputStream
 import java.util.UUID
 
 internal const val PHOTO_LIMIT = 32L * 1024 * 1024
+private var inventoryDatabase: InventoryDatabase? = null
+
+@Synchronized
+private fun database(app: Application): InventoryDatabase = inventoryDatabase ?: Room.databaseBuilder(
+    app, InventoryDatabase::class.java, "inventory.db",
+).fallbackToDestructiveMigrationFrom(1, 2, 3, 4).build().also { inventoryDatabase = it }
+
 internal fun InputStream.copyLimited(output: OutputStream, max: Long) {
     var remaining = max
     val bytes = ByteArray(32768)
@@ -32,8 +44,7 @@ internal fun InputStream.copyLimited(output: OutputStream, max: Long) {
 }
 
 class InventoryModel(private val app: Application) : AndroidViewModel(app) {
-    internal val db = Room.databaseBuilder(app, InventoryDatabase::class.java, "inventory.db")
-        .addMigrations(upgradeInventory, addArchiveAndThreshold, addInventoryDetails).build()
+    internal val db = database(app)
     val dao = db.inventory()
     val inventory = dao.observe().stateIn(viewModelScope, SharingStarted.Lazily, null)
     private val preferences = app.getSharedPreferences("preferences", Context.MODE_PRIVATE)
@@ -45,7 +56,44 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
     internal val backup = InventoryBackup(app, this)
     internal val dav = DavClient(app)
 
-    fun prefs(): JSONObject = JSONObject(state.value.toString())
+    private var stagedBackup by mutableStateOf<PreparedBackup?>(null)
+    internal var pendingBackup: PreparedBackup?
+        get() = stagedBackup
+        set(value) {
+            stagedBackup?.takeIf { it !== value }?.close()
+            stagedBackup = value
+        }
+    internal var restoringBackup by mutableStateOf(false)
+        private set
+    internal var restoreMessage by mutableStateOf<String?>(null)
+
+    internal fun restorePendingBackup() {
+        val data = stagedBackup ?: return
+        if (restoringBackup) return
+        stagedBackup = null
+        restoringBackup = true
+        viewModelScope.launch {
+            try {
+                backup.apply(data)
+                restoreMessage = "库存已恢复"
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                restoreMessage = if (failure.message == "无法保存恢复前备份") failure.message
+                    else "恢复失败。请检查存储空间后重试。"
+            } finally {
+                data.close()
+                restoringBackup = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        pendingBackup = null
+        super.onCleared()
+    }
+
+    fun prefs(): JSONObject = JSONObject(preferences.getString("values", "{}") ?: "{}")
 
     fun replacePrefs(value: JSONObject) {
         preferences.edit().putString("values", value.toString()).apply()

@@ -16,10 +16,27 @@ class MeasureTest {
         assertEquals("2", Measure.METRE.format(length - cut))
     }
 
+    @Test fun yardAreaKeepsFractionalMillimetresUntilTheFinalResult() {
+        assertEquals(914_400L, Measure.YARD.areaForWidth(1_000L, 1_000L))
+        assertEquals(914L, Measure.YARD.areaForWidth(1L, 1_000L))
+        assertEquals(500_000L, Measure.METRE.areaForWidth(500L, 1_000L))
+        assertNull(Measure.YARD.areaForWidth(Long.MAX_VALUE, 2L))
+        assertNull(Measure.YARD.areaForWidth(1L, 1L))
+    }
+
+    @Test fun balancePreviewHonoursInventoryLimits() {
+        assertEquals(0L, adjustedBalance(5L, 5L, "USE"))
+        assertNull(adjustedBalance(5L, 6L, "USE"))
+        assertNull(adjustedBalance(Long.MAX_VALUE, 1L, "ADD"))
+        assertNull(adjustedBalance(null, 1L, "ADD"))
+        assertEquals(5L, adjustedBalance(null, 5L, "COUNT"))
+        assertEquals(0L, adjustedBalance(null, 0L, "FINISH"))
+    }
+
     @Test fun invalidPrecisionAndOverflowAreRejected() {
         assertNull(Measure.PIECE.parse("1.5"))
         assertNull(Measure.METRE.parse("0.0001"))
-        assertNull(Measure.BOLT.parse("9223372036854775808"))
+        assertNull(Measure.YARD.parse("9223372036854775808"))
         assertNull(Measure.AREA.parse("-1"))
         assertEquals(480_000L, Measure.AREA.parse("0.48"))
     }

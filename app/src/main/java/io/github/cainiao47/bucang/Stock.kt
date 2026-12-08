@@ -4,7 +4,7 @@ import java.math.BigDecimal
 
 enum class Measure(val label: String, private val scale: Int, val suggestions: List<String>) {
     METRE("米", 3, listOf("0.1", "0.25", "0.5", "1")),
-    BOLT("匹", 0, listOf("1", "2", "3")),
+    YARD("码", 3, listOf("0.25", "0.5", "1", "2")),
     PIECE("块", 0, listOf("1", "2", "3")),
     AREA("平方米", 6, listOf("0.05", "0.1", "0.25", "0.5"));
 
@@ -19,7 +19,39 @@ enum class Measure(val label: String, private val scale: Int, val suggestions: L
         }
     }
 
+    val isLength get() = this == METRE || this == YARD
+
+    fun millimetres(value: Long): Long? = when (this) {
+        METRE -> value
+        YARD -> BigDecimal.valueOf(value, scale).multiply(BigDecimal("914.4"))
+            .setScale(0, java.math.RoundingMode.DOWN).longValueExact()
+        else -> null
+    }
+
+    fun areaForWidth(amount: Long?, width: Long?): Long? {
+        if (amount == null || width == null || amount <= 0 || width <= 0) return null
+        return when (this) {
+            METRE -> rectangleArea(amount, width)
+            YARD -> try {
+                BigDecimal.valueOf(amount, scale).multiply(BigDecimal("914.4"))
+                    .multiply(BigDecimal.valueOf(width)).setScale(0, java.math.RoundingMode.DOWN)
+                    .longValueExact().takeIf { it > 0 }
+            } catch (_: ArithmeticException) {
+                null
+            }
+            else -> null
+        }
+    }
+
     fun format(value: Long): String = BigDecimal.valueOf(value, scale).stripTrailingZeros().toPlainString()
+}
+
+internal fun adjustedBalance(before: Long?, amount: Long, operation: String): Long? = when (operation) {
+    "USE" -> before?.takeIf { amount in 1L..it }?.minus(amount)
+    "ADD" -> before?.takeIf { amount in 1L..(Long.MAX_VALUE - it) }?.plus(amount)
+    "COUNT" -> amount.takeIf { it >= 0 }
+    "FINISH" -> 0L.takeIf { amount == 0L }
+    else -> null
 }
 
 internal fun areaOfCentimetres(length: String, width: String): Long? {
@@ -39,8 +71,8 @@ internal fun validRectangle(length: Long?, width: Long?, balance: Long?): Boolea
 internal fun normalizeTags(input: String) = input.split(',', '，', '、', '\n')
     .map(String::trim).filter(String::isNotEmpty).distinctBy { it.lowercase() }.joinToString("、")
 
-val fabricTypes = linkedMapOf(
-    "面料" to listOf("帆布", "牛仔", "府绸", "针织"),
-    "里料" to listOf("棉里料", "涤纶里料"),
-    "衬料" to listOf("梭织粘合衬", "针织粘合衬", "无纺粘合衬", "非粘合衬", "铺棉"),
+internal val fabricOrigins = listOf("进口", "国产")
+internal val fabricTypes = linkedMapOf(
+    "布料" to listOf("牛津布", "8安帆布", "细帆布", "斜纹棉布", "平纹棉布", "20支棉布", "40支棉布", "双层纱"),
+    "衬/辅棉" to listOf("中统 - 520", "中统 - 702", "中统 - 420", "中统 - 800", "200g - 辅棉", "400g - 辅棉", "sqq - 软妹衬"),
 )

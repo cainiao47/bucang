@@ -243,7 +243,7 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
             Crossfade(balance, animationSpec = tween(if (motion) 155 else 0), label = "inventoryBalance") {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = supporting)
             }
-            val details = listOf(fabric.location, fabric.type.ifBlank { fabric.category })
+            val details = listOf(fabric.location, fabric.origin, fabric.type.ifBlank { fabric.category })
                 .filter(String::isNotBlank).joinToString(" · ")
             if (details.isNotEmpty()) Surface(color = colors.surfaceVariant, contentColor = colors.onSurfaceVariant,
                 shape = RoundedCornerShape(5.dp)) {

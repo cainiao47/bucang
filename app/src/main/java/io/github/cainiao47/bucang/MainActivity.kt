@@ -234,7 +234,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                     }
                 }
             }
-            if (showFilters) CatalogFilterPanel(filters, entries, query, nameOrder, wide, motion, close = { showFilters = false }) {
+            if (showFilters) CatalogFilterPanel(filters, entries, query, nameOrder, wide, motion, prefs, close = { showFilters = false }) {
                 val changed = filters != it
                 filters = it
                 if (it.status == "废纸篓") leaveSelection()
@@ -307,7 +307,7 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
     var archiving by remember(fabric.id) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showName) Text(fabric.name, style = type.headlineSmall)
-        val category = listOf(fabric.category, fabric.type).filter(String::isNotBlank).joinToString(" · ")
+        val category = listOf(fabric.origin, fabric.category, fabric.type).filter(String::isNotBlank).joinToString(" · ")
         if (category.isNotEmpty()) Text(category, style = type.bodyMedium, color = colors.onSurfaceVariant)
         Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
@@ -520,12 +520,7 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
     var error by rememberSaveable { mutableStateOf(false) }
     val measure = fabric.measure
     val quantity = if (operation == "FINISH") 0L else measure.parse(input, cm)
-    val available = fabric.remaining ?: 0L
-    val result = quantity?.let { amount -> when (operation) {
-        "USE" -> if (amount in 1L..available) available - amount else null
-        "ADD" -> if (fabric.remaining != null && amount in 1L..(Long.MAX_VALUE - available)) available + amount else null
-        else -> amount
-    } }
+    val result = quantity?.let { adjustedBalance(fabric.remaining, it, operation) }
     val scope = rememberCoroutineScope()
     val body: @Composable () -> Unit = {
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding(),
@@ -535,8 +530,13 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
                 fabric.remaining != null || it == "COUNT" || it == "FINISH"
             }
             Choice("操作", operations.map(::operationName), operationName(operation)) { title ->
-                operation = operations.first { operationName(it) == title }
-                error = false
+                val selected = operations.first { operationName(it) == title }
+                if (selected != operation) {
+                    operation = selected
+                    input = ""
+                    cm = false
+                    error = false
+                }
             }
             if (operation != "FINISH") {
                 val quick = prefs.optString("quick-${measure.name}").split(',')
@@ -571,7 +571,8 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
             val action = if (operation == "FINISH") "COUNT" else operation
             scope.launch {
                 try {
-                    val resultId = model.dao.adjust(fabric.id, requireNotNull(quantity), action, if (action == "USE") note else "")
+                    val resultId = model.dao.adjust(fabric.id, fabric.remaining, requireNotNull(quantity), action,
+                        if (action == "USE") note else "")
                     if (resultId != null) saved(resultId, action) else error = true
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { error = true }

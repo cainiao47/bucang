@@ -20,15 +20,17 @@ internal fun SplitFabricDialog(fabric: Fabric, model: InventoryModel, close: () 
     var asArea by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf(false) }
-    val potentialArea = fabric.measure == Measure.METRE && fabric.widthMm != null
+    val potentialArea = fabric.measure.isLength && fabric.widthMm != null
     val areaMode = potentialArea && asArea
     val available = fabric.remaining ?: 0L
     val amount = fabric.measure.parse(quantity)
     val widthMm = centimetres(width)
-    val lengthMm = if (fabric.measure == Measure.METRE) null else centimetres(length)
+    val maximumWidth = fabric.widthMm?.takeIf { fabric.measure.isLength }
+    val invalidWidth = width.isNotBlank() && (widthMm == null || (maximumWidth != null && widthMm > maximumWidth))
+    val lengthMm = if (fabric.measure.isLength) null else centimetres(length)
     val canSplit = amount != null && amount in 1L..available && name.isNotBlank() &&
-        (width.isBlank() || widthMm != null) && (length.isBlank() || lengthMm != null) &&
-        (!areaMode || rectangleArea(amount, fabric.widthMm) != null) &&
+        !invalidWidth && (length.isBlank() || lengthMm != null) &&
+        (!areaMode || fabric.measure.areaForWidth(amount, fabric.widthMm) != null) &&
         (fabric.measure != Measure.AREA || validRectangle(lengthMm, widthMm, amount))
     val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("拆分余料") },
@@ -43,11 +45,15 @@ internal fun SplitFabricDialog(fabric: Fabric, model: InventoryModel, close: () 
                     label = { Text("整幅裁下，按平方米登记") })
                 if (areaMode) {
                     Text("按原布幅宽 ${formatCm(requireNotNull(fabric.widthMm))} cm 计算。")
-                    rectangleArea(amount, fabric.widthMm)?.let { Text("余料面积 · ${Measure.AREA.format(it)} 平方米") }
+                    fabric.measure.areaForWidth(amount, fabric.widthMm)?.let {
+                        Text("余料面积 · ${Measure.AREA.format(it)} 平方米")
+                    }
                 } else {
                     QuantityField(width, { width = it }, "余料宽度（厘米，选填）",
-                        width.isNotBlank() && widthMm == null, Modifier.fillMaxWidth())
-                    if (fabric.measure != Measure.METRE) QuantityField(length, { length = it }, "余料长度（厘米，选填）",
+                        invalidWidth, Modifier.fillMaxWidth())
+                    if (widthMm != null && maximumWidth != null && widthMm > maximumWidth)
+                        Text("余料宽度不能超过原布幅宽。", color = MaterialTheme.colorScheme.error)
+                    if (!fabric.measure.isLength) QuantityField(length, { length = it }, "余料长度（厘米，选填）",
                         length.isNotBlank() && lengthMm == null, Modifier.fillMaxWidth())
                 }
                 if (fabric.measure == Measure.AREA && !validRectangle(lengthMm, widthMm, amount))
@@ -59,7 +65,8 @@ internal fun SplitFabricDialog(fabric: Fabric, model: InventoryModel, close: () 
                 busy = true
                 scope.launch {
                     try {
-                        if (model.dao.split(fabric.id, requireNotNull(amount), name, widthMm, lengthMm, areaMode) != null) close()
+                        if (model.dao.split(fabric.id, requireNotNull(amount), name, widthMm, lengthMm, areaMode,
+                            fabric.widthMm) != null) close()
                         else error = true
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { error = true }

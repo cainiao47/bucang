@@ -45,9 +45,9 @@ import java.util.UUID
 internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    val busy = working || model.restoringBackup
     var message by rememberSaveable { mutableStateOf("") }
-    var pending by remember { mutableStateOf<PreparedBackup?>(null) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var showDav by rememberSaveable { mutableStateOf(false) }
     var remote by remember { mutableStateOf<List<String>?>(null) }
@@ -55,18 +55,23 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var editBackground by rememberSaveable { mutableStateOf(false) }
     var editPalette by rememberSaveable { mutableStateOf(false) }
+    var manageTypes by rememberSaveable { mutableStateOf(false) }
+    var autoTarget by rememberSaveable { mutableStateOf<BackupTarget?>(null) }
     val appearanceScroll = rememberScrollState()
 
     BackHandler(enabled = busy || page != null) { if (!busy) { page = null; message = "" } }
 
-    DisposableEffect(pending) {
-        val preview = pending
-        onDispose { preview?.close() }
+    LaunchedEffect(model.restoreMessage) {
+        model.restoreMessage?.let {
+            message = it
+            recent = model.prefs().optLong("last-backup")
+            model.restoreMessage = null
+        }
     }
 
     fun work(task: suspend () -> Unit) {
         if (busy) return
-        busy = true
+        working = true
         message = ""
         scope.launch {
             try { task() }
@@ -74,9 +79,10 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
             catch (e: Exception) {
                 message = e.message?.takeIf { it.startsWith("WebDAV 返回 HTTP") || it in setOf(
                     "备份格式版本不受支持", "照片校验失败", "库存中有缺失照片", "无法保存恢复前备份",
+                    "备份最多可包含 20,000 张照片",
                     "请输入不带账户或查询参数的 HTTPS 地址") }
                     ?: "操作失败。请检查文件、存储空间或 WebDAV 配置后重试。"
-            } finally { busy = false }
+            } finally { working = false }
         }
     }
 
@@ -101,7 +107,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) work {
-            pending = withContext(Dispatchers.IO) {
+            model.pendingBackup = withContext(Dispatchers.IO) {
                 requireNotNull(context.contentResolver.openInputStream(uri)).use { model.backup.read(it) }
             }
         }
@@ -122,6 +128,17 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         message = ""
     }
 
+    autoTarget?.let { target ->
+        AutomaticBackupScreen(model, target, back = { autoTarget = null }, restore = { backup ->
+            model.pendingBackup = backup
+            autoTarget = null
+        })
+        return
+    }
+    if (manageTypes && page == SettingsPage.Inventory) {
+        TypeManagementScreen(model, prefs, entries) { manageTypes = false }
+        return
+    }
     if (editBackground && page == SettingsPage.Appearance) {
         CatalogBackgroundScreen(model.catalogBackground) { editBackground = false }
         return
@@ -225,13 +242,15 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                     }
                                 }
                                 SettingsLink("管理存放位置", enabled = !busy) { editor = "locations" }
-                                for (category in fabricTypes.keys) {
-                                    SettingsLink("${category}类型", enabled = !busy) { editor = "types-$category" }
+                                SettingsLink("管理布料类型", "按来源和分类添加、改名或删除类型。", enabled = !busy) {
+                                    manageTypes = true
                                 }
                             }
                             SettingsSection("快捷用量") {
                                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("这些数值会显示在「用布／管理余量」面板。点一下即可填入用量，确认后才会修改库存。",
+                                        style = MaterialTheme.typography.bodyMedium)
                                     for (measure in Measure.entries) key(measure) {
                                         var quick by rememberSaveable {
                                             mutableStateOf(prefs.optString("quick-${measure.name}", measure.suggestions.joinToString(",")))
@@ -254,18 +273,21 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                     style = MaterialTheme.typography.bodyMedium)
                                 SettingsLink("完整备份（ZIP）", summary = "保存布料、照片、流水和应用偏好。", enabled = !busy) {
                                     export.launch("布仓备份_${timestamp()}.zip")
-                            }
-                            SettingsLink("从 ZIP 恢复", enabled = !busy) {
-                                import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
-                            }
-                            SettingsLink("恢复上次导入前库存",
-                                enabled = !busy && File(context.filesDir, "before-restore.zip").isFile) {
-                                work {
-                                    pending = withContext(Dispatchers.IO) {
-                                        File(context.filesDir, "before-restore.zip").inputStream().use { model.backup.read(it) }
+                                }
+                                SettingsLink("从 ZIP 恢复", enabled = !busy) {
+                                    import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
+                                }
+                                SettingsLink("恢复上次导入前库存",
+                                    enabled = !busy && File(context.filesDir, "before-restore.zip").isFile) {
+                                    work {
+                                        model.pendingBackup = withContext(Dispatchers.IO) {
+                                            File(context.filesDir, "before-restore.zip").inputStream().use { model.backup.read(it) }
+                                        }
                                     }
                                 }
-                            }
+                                SettingsLink("本地自动备份", "设置周期、目录与保留份数。", enabled = !busy) {
+                                    autoTarget = BackupTarget.Local
+                                }
                             }
                             SettingsSection("导出盘点表") {
                                 SettingsLink("导出盘点表（CSV）", summary = "在 Excel 或 WPS 中查看、统计和打印库存。",
@@ -274,6 +296,9 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         }
                         SettingsPage.WebDav -> SettingsSection {
                             SettingsLink("连接设置", enabled = !busy) { showDav = true }
+                            SettingsLink("WebDAV 自动备份", "设置周期、远程目录与保留份数。", enabled = !busy) {
+                                autoTarget = BackupTarget.WebDav
+                            }
                             SettingsLink("测试连接", enabled = !busy) {
                                 work {
                                     val files = model.dav.list(model.dav.load())
@@ -308,14 +333,10 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
 
     editor?.let { key ->
-        val options = if (key == "locations") (prefs.values(key) + entries.map(Fabric::location))
-            .filter(String::isNotBlank).distinct().sorted() else prefs.types(key.removePrefix("types-"))
+        val options = (prefs.values(key) + entries.map(Fabric::location)).filter(String::isNotBlank).distinct().sorted()
         CatalogDialog(key, options, dismiss = { editor = null }, apply = { previous, replacement ->
             work {
-                if (previous.isNotBlank() && replacement.isNotBlank()) {
-                    if (key == "locations") model.dao.renameLocation(previous, replacement)
-                    else model.dao.renameType(key.removePrefix("types-"), previous, replacement)
-                }
+                if (previous.isNotBlank() && replacement.isNotBlank()) model.dao.renameLocation(previous, replacement)
                 val next = (options.filterNot { it == previous } + replacement).filter(String::isNotBlank).distinct()
                 model.preference(key, JSONArray(next))
                 editor = null
@@ -342,7 +363,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                             work {
                                 withTemp(context) { file ->
                                     model.dav.download(model.dav.load(), name, file)
-                                    pending = withContext(Dispatchers.IO) {
+                                    model.pendingBackup = withContext(Dispatchers.IO) {
                                         file.inputStream().use { model.backup.read(it) }
                                     }
                                 }
@@ -352,22 +373,18 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 }
             }, confirmButton = { TextButton(onClick = { remote = null }) { Text("关闭") } })
     }
-    pending?.let { data ->
-        AlertDialog(onDismissRequest = { if (!busy) pending = null }, title = { Text("恢复备份") },
+    model.pendingBackup?.let { data ->
+        AlertDialog(onDismissRequest = { if (!busy) model.pendingBackup = null }, title = { Text("恢复备份") },
             text = { Text("备份时间 ${DateFormat.getDateTimeInstance().format(Date(data.created))}\n" +
                 "${data.fabrics.size} 条布料（废纸篓 ${data.fabrics.count(Fabric::trashed)} 条）\n" +
                 "${data.photoCount} 张照片、${data.events.size} 条库存流水\n\n" +
                 "恢复会替换当前库存与配色等偏好，同时保留一份恢复前备份。自定义背景图片保存在当前设备。") },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
-                    work {
-                        model.backup.apply(data)
-                        recent = model.prefs().optLong("last-backup")
-                        pending = null
-                        message = "库存已恢复"
-                    }
+                    message = ""
+                    model.restorePendingBackup()
                 }) { Text("确认恢复") }
-            }, dismissButton = { TextButton(onClick = { pending = null }, enabled = !busy) { Text("取消") } })
+            }, dismissButton = { TextButton(onClick = { model.pendingBackup = null }, enabled = !busy) { Text("取消") } })
     }
 }
 

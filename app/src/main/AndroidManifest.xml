@@ -1,8 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="布仓" android:theme="@style/BucangTheme"
         android:icon="@drawable/bucang_icon" android:allowBackup="false" android:supportsRtl="true"
         android:usesCleartextTraffic="false">
+        <service android:name=".AutoBackupJob" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/photo_paths" />

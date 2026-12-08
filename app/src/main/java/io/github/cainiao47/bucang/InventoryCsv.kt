@@ -13,7 +13,7 @@ internal fun writeInventoryCsv(output: OutputStream, fabrics: List<Fabric>) {
             })
             writer.write("\r\n")
         }
-        row("编号", "名称", "分类", "类型", "位置", "单位", "余量", "状态", "宽度厘米", "长度厘米", "标签", "型号或别名", "尺寸说明", "备注", "来源编号")
+        row("编号", "名称", "来源", "分类", "类型", "位置", "单位", "余量", "状态", "宽度厘米", "长度厘米", "标签", "型号或别名", "尺寸说明", "备注", "余料来源编号")
         fabrics.filterNot(Fabric::trashed).forEach { fabric ->
             val state = when {
                 fabric.archived -> "已归档"
@@ -22,8 +22,8 @@ internal fun writeInventoryCsv(output: OutputStream, fabrics: List<Fabric>) {
                 fabric.isLowStock -> "低库存"
                 else -> "在库"
             }
-            val length = if (fabric.measure == Measure.METRE) fabric.remaining else fabric.lengthMm
-            row(fabric.id.toString(), fabric.name, fabric.category, fabric.type, fabric.location, fabric.measure.label,
+            val length = if (fabric.measure.isLength) fabric.remaining?.let(fabric.measure::millimetres) else fabric.lengthMm
+            row(fabric.id.toString(), fabric.name, fabric.origin, fabric.category, fabric.type, fabric.location, fabric.measure.label,
                 fabric.remaining?.let(fabric.measure::format).orEmpty(), state, fabric.widthMm?.let(::formatCm).orEmpty(),
                 length?.let(::formatCm).orEmpty(), fabric.tags, fabric.aliases, fabric.dimensions, fabric.notes,
                 fabric.sourceId?.toString().orEmpty())

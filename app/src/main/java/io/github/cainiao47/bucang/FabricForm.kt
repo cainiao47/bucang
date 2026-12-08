@@ -27,8 +27,10 @@ internal fun JSONObject.values(key: String): List<String> {
     return (0 until items.length()).map { items.optString(it) }.filter(String::isNotBlank).distinct()
 }
 
-internal fun JSONObject.types(category: String): List<String> =
-    if (has("types-$category")) values("types-$category") else fabricTypes[category].orEmpty()
+internal fun typePreference(origin: String, category: String) = "types-v5-$origin-$category"
+
+internal fun JSONObject.types(origin: String, category: String): List<String> =
+    typePreference(origin, category).let { if (has(it)) values(it) else fabricTypes[category].orEmpty() }
 
 internal fun JSONObject.defaultMeasure(): String =
     optString("default-unit", Measure.METRE.name).takeIf { unit -> Measure.entries.any { it.name == unit } }
@@ -39,7 +41,8 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                         occupiedLocations: List<String>, template: Fabric? = null, close: () -> Unit) {
     val source = item ?: template
     var name by rememberSaveable { mutableStateOf(source?.name.orEmpty()) }
-    var category by rememberSaveable { mutableStateOf(source?.category ?: "面料") }
+    var origin by rememberSaveable { mutableStateOf(source?.origin ?: "国产") }
+    var category by rememberSaveable { mutableStateOf(source?.category ?: "布料") }
     var type by rememberSaveable { mutableStateOf(source?.type.orEmpty()) }
     var location by rememberSaveable { mutableStateOf(source?.location.orEmpty()) }
     var aliases by rememberSaveable { mutableStateOf(source?.aliases.orEmpty()) }
@@ -70,9 +73,9 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
     val lowStockAt = measure.parse(threshold)?.takeIf { it > 0 }
     val thresholdValid = threshold.isBlank() || lowStockAt != null
     val widthMm = centimetres(width)
-    val lengthMm = if (measure == Measure.METRE) null else centimetres(length)
+    val lengthMm = if (measure.isLength) null else centimetres(length)
     val sizeValid = (width.isBlank() || widthMm != null) &&
-        (measure == Measure.METRE || length.isBlank() || lengthMm != null) &&
+        (measure.isLength || length.isBlank() || lengthMm != null) &&
         (measure != Measure.AREA || validRectangle(lengthMm, widthMm, if (item != null) item.remaining else entered))
 
     fun import(uris: List<Uri>, after: () -> Unit = {}) {
@@ -125,7 +128,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                 error = null
                 val fabric = Fabric(item?.id ?: 0L, name.trim(), category, type, location.trim(), aliases.trim(),
                     unit, if (item != null) item.remaining else entered, dimensions.trim(), notes.trim(), ids, lowStockAt,
-                    widthMm = widthMm, lengthMm = lengthMm, tags = normalizeTags(tags))
+                    widthMm = widthMm, lengthMm = lengthMm, tags = normalizeTags(tags), origin = origin)
                 scope.launch {
                     try {
                         model.dao.save(fabric)
@@ -199,10 +202,13 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = colors.error) }
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("布料名称") }, singleLine = true)
+                CatalogFieldChoice("来源", fabricOrigins, origin) {
+                    if (origin != it) { origin = it; type = "" }
+                }
                 CatalogFieldChoice("分类", fabricTypes.keys.toList(), category) {
                     if (category != it) { category = it; type = "" }
                 }
-                CatalogFieldChoice("类型", (listOf("") + prefs.types(category) + type).distinct(), type) { type = it }
+                CatalogFieldChoice("类型", (listOf("") + prefs.types(origin, category) + type).distinct(), type) { type = it }
                 if (item == null) {
                     CatalogFieldChoice("计量单位", Measure.entries.map(Measure::label), measure.label) { label ->
                         val next = Measure.entries.first { it.label == label }.name
@@ -224,7 +230,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                         entered?.let { Text("面积 ${Measure.AREA.format(it)} 平方米") }
                     } else QuantityField(quantity, { quantity = it }, "余量（${if (cm) "厘米" else measure.label}）",
                         !unknown && entered == null, modifier = Modifier.fillMaxWidth())
-                    if ((measure == Measure.BOLT || measure == Measure.PIECE) && !useDimensions) {
+                    if (measure == Measure.PIECE && !useDimensions) {
                         Row {
                             TextButton(onClick = {
                                 val value = entered ?: 0L
@@ -248,7 +254,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                     if (!useDimensions) {
                         QuantityField(width, { width = it }, "幅宽或单块宽度（厘米）",
                             width.isNotBlank() && widthMm == null, modifier = Modifier.fillMaxWidth())
-                        if (measure != Measure.METRE) QuantityField(length, { length = it }, "剩余或单块长度（厘米）",
+                        if (!measure.isLength) QuantityField(length, { length = it }, "剩余或单块长度（厘米）",
                             length.isNotBlank() && lengthMm == null, modifier = Modifier.fillMaxWidth())
                     }
                     OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("标签（逗号分隔）") }, singleLine = true)

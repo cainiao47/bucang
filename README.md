@@ -1,10 +1,10 @@
 # 布仓
 
-布仓是纯安卓的离线布料台账，支持按米、匹、块或平方米登记，拍照、快速扣减、批量移动、归档以及 ZIP 和 WebDAV 备份。0.8.0 增加尺寸与标签筛选、带用途的用布记录、余料拆分、废纸篓和 CSV 盘点表。可从「设置 → 外观」自定义配色与库存背景。
+布仓是纯安卓的离线布料台账，支持按米、码、块或平方米登记，拍照、快速扣减、批量移动、归档以及 ZIP 和 WebDAV 备份。0.9.0 增加三级分类与联动筛选，可分别设置本地和 WebDAV 的自动备份计划。
 
 ## 在 Windows 上构建
 
-只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.8.2-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
+只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.9.1-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
 
 1. 在 Android Studio 打开 `H:\CodexSpace\Project\BuCang`。
 2. SDK Manager 安装 Android SDK Platform 35、Build Tools 35.0.0 和 Platform-Tools。做模拟器测试时再安装 Android Emulator 及系统镜像。
@@ -15,7 +15,7 @@
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.8.2 的应用版本码为 15，沿用 0.8.0 引入的数据库版本 4。ZIP 备份格式为 3，可导入格式 1 和 2。覆盖安装需要新旧 APK 使用同一签名。
+调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.9.1 的应用版本码为 17，沿用数据库版本 5 和 ZIP 格式 4，可保留 0.9.0 的库存与备份。0.8.2 及更早的测试库存首次打开时会重建。覆盖安装需要新旧 APK 使用同一签名。
 
 ## 在电脑上怎么测
 
@@ -29,7 +29,7 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 |---|---|
 | 录入和重启 | 新建 2.35 米的衬料，编辑位置和说明，重启后仍在。 |
 | 用量及边界 | 用掉 35 厘米剩 2 米，撤销一次；超过余量时不能提交。 |
-| 多单位 | 按匹、块录入整数，按 45 × 30 cm 录入得到 0.135 m²。 |
+| 多单位 | 按码录入小数，按块录入整数，按 45 × 30 cm 录入得到 0.135 m²。 |
 | 低库存与归档 | 设置 2 米提醒，扣到 2 米后可在低库存筛选中找到；归档后从默认列表隐藏，移出归档后余量和流水仍在。 |
 | 复制资料与查找 | 复制一款布料并填写新余量，原条目余量不变；用跨字段关键词及单位筛选找到两条记录。 |
 | 批量操作 | 筛选后全选当前结果，批量移动位置和归档。验证筛选外条目不受影响，取消操作无变更，归档后可批量移出。 |
@@ -41,5 +41,7 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 | 自定义背景 | 通过「设置 → 外观 → 自定义背景」选图。检查首页筛选区上方仍清晰，图片左右铺满且上下渐隐，横条、方块和宽屏详情易读。 |
 | 尺寸、余料与废纸篓 | 登记有幅宽的卷料和有长宽的余料。按尺寸筛选，拆一段整幅卷料按面积登记，核对扣减和来源，再移入废纸篓并恢复。 |
 | 盘点表 | 通过「设置 → 本地备份」导出 CSV，核对尺寸、标签、状态与来源编号。 |
+| 分类管理 | 在「库存偏好 → 管理布料类型」添加、改名、删除类型，并在筛选里按来源、分类和类型查找。 |
+| 自动备份 | 在本地备份与 WebDAV 页面选择每日或每周、目录及保留数。连续保存并立即备份，检查清理范围与恢复预览。 |
 
 在未提供 WebDAV 测试账户和实体设备的情况下，相关验收保持待测。Windows 构建与运行可参考 [Android Emulator](https://developer.android.com/studio/run/managing-avds) 和 [真机调试](https://developer.android.com/studio/run/device)。

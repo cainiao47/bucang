@@ -1,8 +1,6 @@
 package io.github.cainiao47.bucang
 
 import androidx.room.*
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity
@@ -25,6 +23,7 @@ data class Fabric(
     @ColumnInfo(defaultValue = "''") val tags: String = "",
     @ColumnInfo(defaultValue = "0") val trashed: Boolean = false,
     val sourceId: Long? = null,
+    @ColumnInfo(defaultValue = "'国产'") val origin: String = "国产",
 ) {
     val measure: Measure get() = Measure.valueOf(unit)
     val balance: String get() = remaining?.let { "${measure.format(it)} ${measure.label}" } ?: "待测量"
@@ -34,7 +33,7 @@ data class Fabric(
     fun fitsDimensions(minWidth: Long?, minLength: Long?): Boolean {
         if (minWidth == null && minLength == null) return true
         val stock = remaining ?: return false
-        val length = if (measure == Measure.METRE) stock else lengthMm
+        val length = if (measure.isLength) measure.millimetres(stock) else lengthMm
         return stock > 0 && (minWidth == null || (widthMm ?: 0) >= minWidth) &&
             (minLength == null || (length ?: 0) >= minLength)
     }
@@ -117,36 +116,30 @@ abstract class InventoryDao {
     }
 
     @Transaction
-    open suspend fun adjust(id: Long, amount: Long, operation: String, note: String = ""): Long? {
+    open suspend fun adjust(id: Long, expectedRemaining: Long?, amount: Long, operation: String, note: String): Long? {
         val fabric = find(id)?.takeUnless { it.archived || it.trashed } ?: return null
         val before = fabric.remaining
-        val next = when (operation) {
-            "USE" -> if (before != null && amount in 1L..before) before - amount else return null
-            "ADD" -> {
-                val stock = before ?: return null
-                if (amount <= 0 || amount > Long.MAX_VALUE - stock) return null
-                stock + amount
-            }
-            "COUNT" -> if (amount >= 0) amount else return null
-            else -> return null
-        }
+        if (before != expectedRemaining || operation == "FINISH") return null
+        val next = adjustedBalance(before, amount, operation) ?: return null
         setBalance(id, next)
         return record(Usage(fabricId = id, quantity = amount, previous = before,
             createdAt = System.currentTimeMillis(), operation = operation, after = next, note = note.trim().take(500)))
     }
 
     @Transaction
-    open suspend fun split(id: Long, amount: Long, name: String, widthMm: Long?, lengthMm: Long?, asArea: Boolean): Long? {
+    open suspend fun split(
+        id: Long, amount: Long, name: String, widthMm: Long?, lengthMm: Long?,
+        asArea: Boolean, expectedWidth: Long?,
+    ): Long? {
         val source = find(id)?.takeUnless { it.trashed || it.archived } ?: return null
         val before = source.remaining ?: return null
-        if (amount !in 1L..before || name.isBlank()) return null
-        val unit = if (asArea && source.measure == Measure.METRE) Measure.AREA else source.measure
+        if (amount !in 1L..before || name.isBlank() || (asArea && source.widthMm != expectedWidth)) return null
+        val unit = if (asArea && source.measure.isLength) Measure.AREA else source.measure
         val width = if (asArea) source.widthMm else widthMm
-        val length = if (asArea) amount else lengthMm
-        if (source.measure == Measure.METRE && source.widthMm != null && width != null && width > source.widthMm) return null
+        val length = if (asArea) source.measure.millimetres(amount)?.takeIf { it > 0 } else lengthMm
+        if (source.measure.isLength && source.widthMm != null && width != null && width > source.widthMm) return null
         val balance = if (asArea) {
-            if (source.measure != Measure.METRE) return null
-            rectangleArea(length, width) ?: return null
+            source.measure.areaForWidth(amount, width) ?: return null
         } else amount
         if (unit == Measure.AREA && !validRectangle(length, width, balance)) return null
         val child = add(source.copy(id = 0, name = name.trim(), unit = unit.name, remaining = balance,
@@ -170,45 +163,14 @@ abstract class InventoryDao {
         return true
     }
 
-    @Query("UPDATE Fabric SET type = :replacement WHERE category = :category AND type = :previous")
-    abstract suspend fun renameType(category: String, previous: String, replacement: String)
+    @Query("UPDATE Fabric SET type = :replacement WHERE origin = :origin AND category = :category AND type = :previous")
+    abstract suspend fun renameType(origin: String, category: String, previous: String, replacement: String)
 
     @Query("UPDATE Fabric SET location = :replacement WHERE location = :previous")
     abstract suspend fun renameLocation(previous: String, replacement: String)
 }
 
-@Database(entities = [Fabric::class, Usage::class], version = 4)
+@Database(entities = [Fabric::class, Usage::class], version = 5)
 abstract class InventoryDatabase : RoomDatabase() {
     abstract fun inventory(): InventoryDao
-}
-
-val upgradeInventory = object : Migration(1, 2) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN dimensions TEXT NOT NULL DEFAULT ''")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN photos TEXT NOT NULL DEFAULT ''")
-        db.execSQL("CREATE TABLE Usage_new (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fabricId INTEGER NOT NULL, quantity INTEGER NOT NULL, previous INTEGER, createdAt INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'USE', after INTEGER, reverses INTEGER)")
-        db.execSQL("INSERT INTO Usage_new (id, fabricId, quantity, previous, createdAt) SELECT id, fabricId, quantity, previous, createdAt FROM Usage")
-        db.execSQL("DROP TABLE Usage")
-        db.execSQL("ALTER TABLE Usage_new RENAME TO Usage")
-    }
-}
-
-val addArchiveAndThreshold = object : Migration(2, 3) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN lowStockAt INTEGER")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
-    }
-}
-
-val addInventoryDetails = object : Migration(3, 4) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN widthMm INTEGER")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN lengthMm INTEGER")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0")
-        db.execSQL("ALTER TABLE Fabric ADD COLUMN sourceId INTEGER")
-        db.execSQL("ALTER TABLE Usage ADD COLUMN note TEXT NOT NULL DEFAULT ''")
-        db.execSQL("ALTER TABLE Usage ADD COLUMN relatedId INTEGER")
-    }
 }
