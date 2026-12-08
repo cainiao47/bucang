@@ -126,7 +126,7 @@ private fun UsageHistoryCard(
     quantityEditable: Boolean, undoable: Boolean,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val canEdit = event.operation == "USE"
+    val canEdit = event.operation == "USE" && !fabric.trashed
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val amount = fabric.measure.format(event.quantity)

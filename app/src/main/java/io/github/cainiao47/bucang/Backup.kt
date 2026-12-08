@@ -49,7 +49,7 @@ internal class PreparedBackup(
 internal class InventoryBackup(private val context: Context, private val model: InventoryModel) {
     private val dao get() = model.dao
 
-    suspend fun write(output: OutputStream) = withContext(Dispatchers.IO) {
+    suspend fun write(output: OutputStream): Unit = withContext(Dispatchers.IO) {
         backupSnapshotLock.withLock { writeSnapshot(output) }
     }
 
@@ -68,7 +68,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
         }
     }
 
-    private suspend fun writeSnapshot(output: OutputStream) {
+    private suspend fun writeSnapshot(output: OutputStream): Set<String> {
         val (fabrics, events) = model.db.withTransaction { dao.allFabrics() to dao.allEvents() }
         val ids = backupPhotoIds(fabrics, events)
         require(ids.size <= MAX_BACKUP_PHOTOS) { "备份最多可包含 20,000 张照片" }
@@ -98,6 +98,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
             zip.write(data)
             zip.closeEntry()
         }
+        return ids
     }
 
     suspend fun read(open: () -> InputStream): PreparedBackup {
@@ -168,9 +169,10 @@ internal class InventoryBackup(private val context: Context, private val model: 
     private suspend fun restoreSnapshot(data: PreparedBackup) {
         val rollback = File(context.filesDir, "before-restore.zip")
         val pending = File(context.filesDir, "before-restore.tmp")
-        try {
-            pending.outputStream().use { writeSnapshot(it) }
+        val previousPhotos = try {
+            val photos = pending.outputStream().use { writeSnapshot(it) }
             check(pending.renameTo(rollback)) { "无法保存恢复前备份" }
+            photos
         } finally { pending.delete() }
 
         val replacements = mutableMapOf<String, String>()
@@ -195,6 +197,8 @@ internal class InventoryBackup(private val context: Context, private val model: 
             throw e
         }
         model.replacePrefs(data.prefs)
+        // The rollback ZIP already contains these files. The new rows use fresh IDs.
+        previousPhotos.forEach { model.photo(it).delete() }
     }
 }
 

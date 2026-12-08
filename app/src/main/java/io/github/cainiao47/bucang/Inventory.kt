@@ -106,7 +106,7 @@ abstract class InventoryDao {
         WHERE id = :id""")
     protected abstract suspend fun setBalance(id: Long, value: Long)
 
-    @Query("UPDATE Fabric SET trashed = :trashed WHERE id = :id")
+    @Query("UPDATE Fabric SET trashed = :trashed WHERE id = :id AND trashed != :trashed")
     abstract suspend fun setTrashed(id: Long, trashed: Boolean): Int
 
     @Query("UPDATE Fabric SET archived = :archived WHERE id = :id AND trashed = 0")
@@ -182,12 +182,13 @@ abstract class InventoryDao {
         val used = event(expected.id) ?: return UsageEditResult.Unavailable
         if (used != expected || used.operation != "USE") return UsageEditResult.Unavailable
         val fabric = find(used.fabricId) ?: return UsageEditResult.Unavailable
+        if (fabric.trashed) return UsageEditResult.Unavailable
         val updated = used.copy(note = note.trim().take(500), photoId = photoId)
         if (amount == used.quantity) {
             updateHistory(listOf(updated))
             return UsageEditResult.Saved
         }
-        if (fabric.trashed || fabric.archived || reversals(used.id) != 0) return UsageEditResult.Unavailable
+        if (fabric.archived || reversals(used.id) != 0) return UsageEditResult.Unavailable
         val rows = reviseUsageQuantity(historyFrom(fabric.id, used.id), amount, fabric.remaining)
             ?: return UsageEditResult.InvalidBalance
         updateHistory(listOf(rows.first().copy(note = updated.note, photoId = photoId)) + rows.drop(1))

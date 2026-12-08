@@ -98,7 +98,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
         (measure != Measure.AREA || validRectangle(lengthMm, widthMm, if (item != null) item.remaining else entered)))
 
     fun import(uris: List<Uri>, after: () -> Unit = {}) {
-        val candidates = uris.take(12 - photoIds.size)
+        val candidates = uris.take((12 - photoIds.size).coerceAtLeast(0))
         if (candidates.isEmpty()) { after(); return }
         busy = true
         scope.launch {

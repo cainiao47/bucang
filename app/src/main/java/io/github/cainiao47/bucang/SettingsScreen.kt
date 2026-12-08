@@ -98,7 +98,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 val temp = File.createTempFile("export-", ".zip", context.cacheDir)
                 try {
                     temp.outputStream().use { model.backup.write(it) }
-                    val out = requireNotNull(context.contentResolver.openOutputStream(uri))
+                    val out = requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))
                     out.use { target -> temp.inputStream().use { source -> source.copyTo(target) } }
                 } finally { temp.delete() }
             }
@@ -115,7 +115,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         if (uri != null) work {
             withContext(Dispatchers.IO) {
                 val stock = model.dao.allFabrics()
-                requireNotNull(context.contentResolver.openOutputStream(uri)).use { writeInventoryCsv(it, stock) }
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { writeInventoryCsv(it, stock) }
             }
             message = "CSV 盘点表已导出"
         }

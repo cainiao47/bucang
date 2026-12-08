@@ -1,7 +1,11 @@
 [CmdletBinding()]
 param(
     [string]$AndroidSdk,
-    [string]$ToolDirectory = (Join-Path $PSScriptRoot '.android-tooling')
+    [string]$ToolDirectory = (Join-Path $PSScriptRoot '.android-tooling'),
+    [switch]$Offline,
+    [switch]$Release,
+    [string]$ReleaseKeystore,
+    [string]$ReleaseKeyAlias
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,15 +79,36 @@ $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $project 'app\build.
     '(?m)^\s*versionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9.-]+)?)"').Groups[1].Value
 if (-not $version) { throw 'Could not read the app version from app/build.gradle.kts.' }
 
-& $gradle -p $project --console=plain :app:testDebugUnitTest :app:assembleDebug
+$variant = if ($Release) { 'release' } else { 'debug' }
+if ($Release -and (-not $ReleaseKeystore -or -not $ReleaseKeyAlias -or
+        -not $env:BUCANG_STORE_PASSWORD -or -not $env:BUCANG_KEY_PASSWORD)) {
+    throw 'Release requires -ReleaseKeystore, -ReleaseKeyAlias, BUCANG_STORE_PASSWORD and BUCANG_KEY_PASSWORD.'
+}
+$tasks = @(':app:testDebugUnitTest', $(if ($Release) { ':app:assembleRelease' } else { ':app:assembleDebug' }))
+if ($Offline) { $tasks = @('--offline') + $tasks }
+& $gradle -p $project --console=plain @tasks
 if ($LASTEXITCODE -ne 0) { throw 'Android build failed. See the Gradle output above.' }
 
-$apk = Join-Path $project 'app\build\outputs\apk\debug\app-debug.apk'
-& $signer verify $apk
-if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
 $output = Join-Path $project 'app\build\outputs\phone'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
-$destination = Join-Path $output "bucang-$version-debug.apk"
-Copy-Item -LiteralPath $apk -Destination $destination -Force
+$destination = Join-Path $output "bucang-$version-$variant.apk"
+$staged = "$destination.partial"
+try {
+    if ($Release) {
+        $apk = Join-Path $project 'app\build\outputs\apk\release\app-release-unsigned.apk'
+        $keystore = (Resolve-Path -LiteralPath $ReleaseKeystore).ProviderPath
+        & $signer sign --ks $keystore --ks-key-alias $ReleaseKeyAlias --ks-pass 'env:BUCANG_STORE_PASSWORD' `
+            --key-pass 'env:BUCANG_KEY_PASSWORD' --v4-signing-enabled false --out $staged $apk
+        if ($LASTEXITCODE -ne 0) { throw 'APK signing failed.' }
+    } else {
+        $apk = Join-Path $project 'app\build\outputs\apk\debug\app-debug.apk'
+        Copy-Item -LiteralPath $apk -Destination $staged -Force
+    }
+    & $signer verify $staged
+    if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+    Move-Item -LiteralPath $staged -Destination $destination -Force
+} finally {
+    if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
+}
 Write-Host "APK: $destination"
 Get-FileHash -LiteralPath $destination -Algorithm SHA256

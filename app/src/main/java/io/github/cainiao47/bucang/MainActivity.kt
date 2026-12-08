@@ -165,7 +165,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 IconButton(onClick = { recycleBin = true }) { Icon(Icons.Default.Delete, "回收站") }
                 Surface(Modifier.padding(end = 16.dp), shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 2.dp) {
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "设置") }
+                    IconButton(onClick = { selectedId = null; settings = true }) { Icon(Icons.Default.Settings, "设置") }
                 }
             }
         })
@@ -173,7 +173,8 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val catalogInset = 16.dp
             val wide = maxWidth - catalogInset * 2 >= 760.dp && LocalDensity.current.fontScale < 1.5f
-            val spacious = LocalDensity.current.fontScale < 1.3f
+            val canUseGrid = maxWidth >= 328.dp && LocalDensity.current.fontScale < 1.3f
+            val showGrid = grid && canUseGrid
             val catalogEndInset = if (wide) 0.dp else catalogInset
             Row(Modifier.fillMaxSize().padding(end = if (wide) catalogInset else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(catalogInset)) {
@@ -185,7 +186,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         CatalogFilterButton(activeFilters.size, Modifier.align(Alignment.CenterVertically)) {
                             showFilters = true
                         }
-                        CatalogViewSwitch(grid, motion) { model.preference("catalog-grid", it) }
+                        if (canUseGrid) CatalogViewSwitch(showGrid, motion) { model.preference("catalog-grid", it) }
                         Text("${visible.size} 项", Modifier.align(Alignment.CenterVertically),
                             style = MaterialTheme.typography.bodySmall)
                         if (!selecting && visible.isNotEmpty()) {
@@ -203,7 +204,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         CatalogBackgroundLayer(model.catalogBackground, background, Modifier.matchParentSize())
-                        LazyVerticalGrid(if (grid && spacious) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
+                        LazyVerticalGrid(if (showGrid) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(start = catalogInset, end = if (wide) 10.dp else catalogEndInset,
@@ -226,7 +227,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                             items(visible, key = { it.id }) { fabric ->
                                 val position = if (motion) Modifier.animateItem(
                                     fadeInSpec = null, placementSpec = tween(220), fadeOutSpec = null) else Modifier
-                                CatalogFabricCard(model, fabric, grid, selecting, fabric.id in selectedIds, motion,
+                                CatalogFabricCard(model, fabric, showGrid, selecting, fabric.id in selectedIds, motion,
                                     modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
                                         .then(position) else position,
                                     open = { if (selecting) toggleSelection(fabric.id) else selectedId = fabric.id },
@@ -291,7 +292,9 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 if (operation == "USE") scope.launch {
                     if (snack.showSnackbar("已扣减库存", "撤销", withDismissAction = true,
                             duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
-                        val reversed = runCatching { model.dao.undo(eventId) }.getOrDefault(false)
+                        val reversed = try { model.dao.undo(eventId) }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { false }
                         snack.showSnackbar(if (reversed) "已撤销" else "库存已改变，无法撤销这次扣减")
                     }
                 } else scope.launch { snack.showSnackbar("已${operationName(operation)}，余量已更新") }
@@ -458,11 +461,15 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
             }
             if (operation != "FINISH") {
                 val quick = prefs.optString("quick-${measure.name}").split(',')
+                    .map(String::trim).distinct()
                     .filter { (measure.parse(it) ?: 0L) > 0 }.ifEmpty { measure.suggestions }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     quick.forEach { amount ->
                         FilterChip(selected = !cm && !areaFromDimensions && input == amount,
                             onClick = { cm = false; directArea = true; input = amount; error = false },
+                            enabled = !blocked && measure.parse(amount)?.let {
+                                adjustedBalance(fabric.remaining, it, operation)
+                            } != null,
                             label = { Text("$amount ${measure.quantityLabel}") })
                     }
                 }

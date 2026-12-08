@@ -76,8 +76,8 @@ internal data class CatalogFilters(
     }
 
     fun removable(): List<Pair<String, CatalogFilters>> = listOfNotNull(
-        if (origin != "全部") "来源 · $origin" to copy(origin = "全部") else null,
-        if (category != "全部") "分类 · $category" to copy(category = "全部") else null,
+        if (origin != "全部") "来源 · $origin" to copy(origin = "全部", type = "全部") else null,
+        if (category != "全部") "分类 · $category" to copy(category = "全部", type = "全部") else null,
         if (type != "全部") "类型 · $type" to copy(type = "全部") else null,
         if (storage != "全部") "位置 · $storage" to copy(storage = "全部") else null,
         if (status != "在库与待测量") status to copy(status = "在库与待测量") else null,

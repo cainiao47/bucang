@@ -90,7 +90,9 @@ internal class AutoBackups(private val context: Context) {
             }
         }
         prefs.edit().putString("${target.name}-frequency", options.frequency.name)
-            .putInt("${target.name}-keep", options.keep).putString("${target.name}-folder", options.folder).apply()
+            .putInt("${target.name}-keep", options.keep).putString("${target.name}-folder", options.folder)
+            .apply { if (previous.folder != options.folder) remove("${target.name}-last-open-backup") }
+            .apply()
     }
 
     fun folderLabel(folder: String): String {
@@ -125,7 +127,7 @@ internal class AutoBackups(private val context: Context) {
                 file.outputStream().use { model.backup.write(it) }
                 if (config == null) storeLocal(options.folder, name, file)
                 else model.dav.upload(config, name, file)
-                if (options.frequency == BackupFrequency.OnOpen)
+                if (options.frequency == BackupFrequency.OnOpen && load(target).folder == options.folder)
                     prefs.edit().putString(dayKey, day.format(Date())).apply()
                 val cleanup = try {
                     if (config == null) {
