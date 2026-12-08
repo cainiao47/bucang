@@ -3,8 +3,12 @@ package io.github.cainiao47.bucang
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -26,6 +30,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +46,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -50,11 +57,18 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private val inventoryModel: InventoryModel by viewModels()
+
+    override fun onStart() {
+        super.onStart()
+        inventoryModel.backupOnOpen()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val model: InventoryModel = viewModel()
+            val model = inventoryModel
             val prefs by model.settings.collectAsState()
             val dark = when (prefs.optString("mode")) {
                 "浅色" -> false
@@ -340,7 +354,7 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
             "结构化尺寸" to listOfNotNull(fabric.widthMm?.let { "宽 ${formatCm(it)} cm" },
                 fabric.lengthMm?.let { "长 ${formatCm(it)} cm" }).joinToString(" · "),
             "尺寸说明" to fabric.dimensions, "标签" to fabric.tags,
-            "低库存提醒" to fabric.lowStockAt?.let { "${fabric.measure.format(it)} ${fabric.measure.label}" }.orEmpty(),
+            "低库存提醒" to fabric.lowStockAt?.let { "${fabric.measure.format(it)} ${fabric.measure.quantityLabel}" }.orEmpty(),
             "备注" to fabric.notes).filter { it.second.isNotBlank() }
         if (facts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             facts.forEach { (label, value) ->
@@ -443,6 +457,7 @@ private fun UsageHistoryDialog(fabric: Fabric, model: InventoryModel, entries: L
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     var undoing by remember { mutableStateOf(false) }
+    var previewPhoto by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.48f).toInt().coerceIn(96, 440).dp
     val names = remember(entries) { entries.associate { it.id to it.name } }
@@ -459,34 +474,41 @@ private fun UsageHistoryDialog(fabric: Fabric, model: InventoryModel, entries: L
                         items(events.size, key = { events[it].id }) { index ->
                             val event = events[index]
                             val amount = when (event.operation) {
-                                "USE", "SPLIT" -> " −${fabric.measure.format(event.quantity)} ${fabric.measure.label}"
-                                "ADD", "UNDO" -> " +${fabric.measure.format(event.quantity)} ${fabric.measure.label}"
+                                "USE", "SPLIT" -> " −${fabric.measure.format(event.quantity)} ${fabric.measure.quantityLabel}"
+                                "ADD", "UNDO" -> " +${fabric.measure.format(event.quantity)} ${fabric.measure.quantityLabel}"
                                 else -> ""
                             }
-                            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(operationName(event.operation) + amount, style = type.titleSmall, color = colors.onSurface)
-                                val balance = event.result?.let { "${fabric.measure.format(it)} ${fabric.measure.label}" } ?: "待测量"
-                                Text("余量 $balance", style = type.bodySmall)
-                                if (event.note.isNotBlank()) Text("用途 · ${event.note}", style = type.bodyMedium)
-                                event.relatedId?.let { id -> names[id]?.let { name ->
-                                    TextButton(enabled = !undoing, onClick = { openRelated(id) }) { Text("查看余料 · $name") }
-                                } }
-                                Text(formatter.format(Date(event.createdAt)), style = type.bodySmall, color = colors.onSurfaceVariant)
-                                if (index == 0 && !fabric.archived && !fabric.trashed && event.operation == "USE") {
-                                    TextButton(enabled = !undoing, onClick = {
-                                        undoing = true
-                                        scope.launch {
-                                            try {
-                                                message = if (model.dao.undo(event.id)) "已撤销" else "这次扣减已无法撤销"
-                                            } catch (cancel: CancellationException) {
-                                                throw cancel
-                                            } catch (_: Exception) {
-                                                message = "撤销失败，请重试"
-                                            } finally {
-                                                undoing = false
+                            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(operationName(event.operation) + amount, style = type.titleSmall, color = colors.onSurface)
+                                    val balance = event.result?.let { "${fabric.measure.format(it)} ${fabric.measure.quantityLabel}" } ?: "待测量"
+                                    Text("余量 $balance", style = type.bodySmall)
+                                    if (event.note.isNotBlank()) Text("用途 · ${event.note}", style = type.bodyMedium)
+                                    event.relatedId?.let { id -> names[id]?.let { name ->
+                                        TextButton(enabled = !undoing, onClick = { openRelated(id) }) { Text("查看余料 · $name") }
+                                    } }
+                                    Text(formatter.format(Date(event.createdAt)), style = type.bodySmall, color = colors.onSurfaceVariant)
+                                    if (index == 0 && !fabric.archived && !fabric.trashed && event.operation == "USE") {
+                                        TextButton(enabled = !undoing, onClick = {
+                                            undoing = true
+                                            scope.launch {
+                                                try {
+                                                    message = if (model.dao.undo(event.id)) "已撤销" else "这次扣减已无法撤销"
+                                                } catch (cancel: CancellationException) {
+                                                    throw cancel
+                                                } catch (_: Exception) {
+                                                    message = "撤销失败，请重试"
+                                                } finally {
+                                                    undoing = false
+                                                }
                                             }
-                                        }
-                                    }) { Text("撤销最近扣减") }
+                                        }) { Text("撤销最近扣减") }
+                                    }
+                                }
+                                event.photoId?.let { id ->
+                                    AsyncImage(model.photo(id), contentDescription = "放大用布照片", contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(58.dp).clip(catalogShape).clickable { previewPhoto = id })
                                 }
                             }
                             if (index < events.lastIndex) HorizontalDivider()
@@ -495,6 +517,16 @@ private fun UsageHistoryDialog(fabric: Fabric, model: InventoryModel, entries: L
                 }
             }
         }, confirmButton = { TextButton(onClick = close, enabled = !undoing) { Text("返回详情") } })
+    previewPhoto?.let { id ->
+        Dialog(onDismissRequest = { previewPhoto = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f))
+                .clickable(onClickLabel = "关闭照片预览") { previewPhoto = null },
+                contentAlignment = Alignment.Center) {
+                AsyncImage(model.photo(id), contentDescription = "用布照片", contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(12.dp))
+            }
+        }
+    }
 }
 
 internal fun operationName(value: String) = when (value) {
@@ -515,13 +547,47 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
     var input by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var showNote by rememberSaveable { mutableStateOf(false) }
+    var notePhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    var importingPhoto by remember { mutableStateOf(false) }
+    var photoError by rememberSaveable { mutableStateOf(false) }
+    var directArea by rememberSaveable { mutableStateOf(false) }
+    var areaInCm by rememberSaveable { mutableStateOf(true) }
+    var areaLength by rememberSaveable { mutableStateOf("") }
+    var areaWidth by rememberSaveable { mutableStateOf("") }
     var cm by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf(false) }
     val measure = fabric.measure
-    val quantity = if (operation == "FINISH") 0L else measure.parse(input, cm)
+    val areaFromDimensions = measure == Measure.AREA && !directArea
+    val quantity = when {
+        operation == "FINISH" -> 0L
+        areaFromDimensions -> areaOfDimensions(areaLength, areaWidth, areaInCm)
+        else -> measure.parse(input, cm)
+    }
     val result = quantity?.let { adjustedBalance(fabric.remaining, it, operation) }
+    val hasQuantity = if (areaFromDimensions) areaLength.isNotBlank() || areaWidth.isNotBlank() else input.isNotBlank()
     val scope = rememberCoroutineScope()
+    val blocked = busy || importingPhoto
+    fun discard() {
+        notePhoto?.let { model.photo(it).delete() }
+        notePhoto = null
+        close()
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            importingPhoto = true
+            photoError = false
+            scope.launch {
+                try {
+                    val imported = model.importPhoto(uri)
+                    notePhoto?.let { model.photo(it).delete() }
+                    notePhoto = imported
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { photoError = true }
+                finally { importingPhoto = false }
+            }
+        }
+    }
     val body: @Composable () -> Unit = {
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -534,6 +600,9 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
                 if (selected != operation) {
                     operation = selected
                     input = ""
+                    areaLength = ""
+                    areaWidth = ""
+                    directArea = false
                     cm = false
                     error = false
                 }
@@ -543,37 +612,65 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
                     .filter { (measure.parse(it) ?: 0L) > 0 }.ifEmpty { measure.suggestions }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     quick.forEach { amount ->
-                        FilterChip(selected = !cm && input == amount, onClick = { cm = false; input = amount; error = false },
-                            label = { Text("$amount ${measure.label}") })
+                        FilterChip(selected = !cm && !areaFromDimensions && input == amount,
+                            onClick = { cm = false; directArea = true; input = amount; error = false },
+                            label = { Text("$amount ${measure.quantityLabel}") })
                     }
                 }
                 if (measure == Measure.METRE) FilterChip(cm, { cm = !cm; input = "" }, label = { Text("按厘米输入") })
-                QuantityField(input, { input = it; error = false }, "用量（${if (cm) "厘米" else measure.label}）",
-                    input.isNotBlank() && result == null)
+                if (measure == Measure.AREA) {
+                    AreaQuantityFields(directArea, { directArea = it; error = false }, areaInCm, { inCm ->
+                        areaLength = convertDimension(areaLength, inCm)
+                        areaWidth = convertDimension(areaWidth, inCm)
+                        areaInCm = inCm
+                        error = false
+                    }, areaLength, { areaLength = it; error = false }, areaWidth, { areaWidth = it; error = false },
+                        input, { input = it; error = false })
+                } else QuantityField(input, { input = it; error = false },
+                    "用量（${if (cm) "厘米" else measure.quantityLabel}）", input.isNotBlank() && result == null)
             }
             if (result != null) Surface(color = MaterialTheme.colorScheme.primaryContainer,
                 shape = catalogShape, modifier = Modifier.fillMaxWidth()) {
-                Text("操作后余量 · ${measure.format(result)} ${measure.label}", Modifier.padding(12.dp),
+                Text("操作后余量 · ${measure.format(result)} ${measure.quantityLabel}", Modifier.padding(12.dp),
                     style = MaterialTheme.typography.titleMedium)
             }
             if (operation == "USE") {
                 if (showNote) OutlinedTextField(note, { note = it.take(500) }, Modifier.fillMaxWidth(),
                     label = { Text("用途或项目（选填）") }, minLines = 1, maxLines = 3)
                 else TextButton(onClick = { showNote = true }) { Text("添加用途备注") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    notePhoto?.let { id ->
+                        AsyncImage(model.photo(id), contentDescription = "待保存的用布照片", contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(52.dp).clip(catalogShape))
+                    }
+                    TextButton(enabled = !blocked, onClick = {
+                        gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) { Text(if (notePhoto == null) "添加照片（选填）" else "更换照片") }
+                    if (notePhoto != null) TextButton(enabled = !blocked, onClick = {
+                        notePhoto?.let { model.photo(it).delete() }
+                        notePhoto = null
+                    }) { Text("移除") }
+                }
+                if (importingPhoto) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (photoError) Text("无法读取照片，请选择小于 32 MB 的图片。", color = MaterialTheme.colorScheme.error)
             }
-            if (input.isNotBlank() && result == null) Text("请输入有效数值，并核对计量精度和库存上限。")
+            if (hasQuantity && result == null) Text("请输入有效数值，并核对计量精度和库存上限。")
             if (error) Text("库存更新失败，请检查当前余量后重试。", color = MaterialTheme.colorScheme.error)
         }
     }
     val confirm: @Composable () -> Unit = {
-        Button(enabled = result != null && !busy, onClick = {
+        Button(enabled = result != null && !blocked, onClick = {
             busy = true
             val action = if (operation == "FINISH") "COUNT" else operation
             scope.launch {
                 try {
                     val resultId = model.dao.adjust(fabric.id, fabric.remaining, requireNotNull(quantity), action,
-                        if (action == "USE") note else "")
-                    if (resultId != null) saved(resultId, action) else error = true
+                        if (action == "USE") note else "", notePhoto.takeIf { action == "USE" })
+                    if (resultId != null) {
+                        if (action != "USE") notePhoto?.let { model.photo(it).delete() }
+                        notePhoto = null
+                        saved(resultId, action)
+                    } else error = true
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { error = true }
                 finally { busy = false }
@@ -582,19 +679,19 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
     }
     val title = "管理余量 · ${fabric.name}"
     if (LocalConfiguration.current.screenWidthDp < 760) {
-        ModalBottomSheet(onDismissRequest = { if (!busy) close() }) {
+        ModalBottomSheet(onDismissRequest = { if (!blocked) discard() }) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 Box(Modifier.weight(1f, fill = false).padding(vertical = 12.dp)) { body() }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     confirm()
-                    TextButton(onClick = close, enabled = !busy) { Text("取消") }
+                    TextButton(onClick = ::discard, enabled = !blocked) { Text("取消") }
                 }
             }
         }
-    } else AlertDialog(onDismissRequest = { if (!busy) close() },
+    } else AlertDialog(onDismissRequest = { if (!blocked) discard() },
         title = { Text(title) }, text = body, confirmButton = confirm,
-        dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } })
+        dismissButton = { TextButton(onClick = ::discard, enabled = !blocked) { Text("取消") } })
 }
 
 @Composable

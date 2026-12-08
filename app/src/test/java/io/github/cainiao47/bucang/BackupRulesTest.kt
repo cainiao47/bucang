@@ -19,6 +19,22 @@ class BackupRulesTest {
         }
     }
 
+    @Test fun backupNamesSortAcrossFormatsAndRetentionStaysWithinTheDevice() {
+        val latest = "bucang-20261209-120000-auto-abcd1234-0123abcd.zip"
+        val older = "bucang-auto-abcd1234-20261207-120000-0123abcd.zip"
+        val recentLegacy = "bucang-auto-abcd1234-20261208-120000-0123abcd.zip"
+        val manual = "bucang-20261207-120000-0123abcd.zip"
+        val other = "bucang-20261206-120000-auto-cafe1234-0123abcd.zip"
+        assertEquals("20261209-120000", backupTimestamp(latest))
+        assertEquals("20261208-120000", backupTimestamp(recentLegacy))
+        assertEquals(listOf(latest, recentLegacy, older), listOf(older, latest, recentLegacy).sortedWith(newestBackupFirst))
+        assertEquals(listOf(older), automaticCopiesToPrune(
+            listOf(older, recentLegacy, latest, other, manual), ownedBackupPattern("abcd1234"), latest, 2))
+        assertEquals(false, isAutomaticBackup(manual))
+        assertEquals(true, isAutomaticBackup(latest))
+        assertNull(backupTimestamp("$latest.partial"))
+    }
+
     @Test fun davListOnlyAcceptsImmediateChildrenOfTheConfiguredFolder() {
         val root = "https://example.com/dav/布仓/".toHttpUrl()
         val name = "bucang-20261208-120000-0123abcd.zip"

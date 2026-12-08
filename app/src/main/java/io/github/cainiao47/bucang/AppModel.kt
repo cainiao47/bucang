@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,10 +28,16 @@ import java.util.UUID
 internal const val PHOTO_LIMIT = 32L * 1024 * 1024
 private var inventoryDatabase: InventoryDatabase? = null
 
+private val migration5To6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Usage ADD COLUMN photoId TEXT")
+    }
+}
+
 @Synchronized
 private fun database(app: Application): InventoryDatabase = inventoryDatabase ?: Room.databaseBuilder(
     app, InventoryDatabase::class.java, "inventory.db",
-).fallbackToDestructiveMigrationFrom(1, 2, 3, 4).build().also { inventoryDatabase = it }
+).addMigrations(migration5To6).fallbackToDestructiveMigrationFrom(1, 2, 3, 4).build().also { inventoryDatabase = it }
 
 internal fun InputStream.copyLimited(output: OutputStream, max: Long) {
     var remaining = max
@@ -91,6 +99,18 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         pendingBackup = null
         super.onCleared()
+    }
+
+    internal fun backupOnOpen() {
+        val manager = AutoBackups(app)
+        for (target in BackupTarget.entries) {
+            if (manager.load(target).frequency != BackupFrequency.OnOpen) continue
+            viewModelScope.launch {
+                try { manager.run(target, this@InventoryModel, onOpen = true) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { /* A later opening can retry; settings show the failure. */ }
+            }
+        }
     }
 
     fun prefs(): JSONObject = JSONObject(preferences.getString("values", "{}") ?: "{}")

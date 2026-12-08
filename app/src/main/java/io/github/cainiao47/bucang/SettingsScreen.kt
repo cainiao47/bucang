@@ -32,7 +32,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.DateFormat
@@ -48,7 +47,9 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     var working by remember { mutableStateOf(false) }
     val busy = working || model.restoringBackup
     var message by rememberSaveable { mutableStateOf("") }
-    var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var manageLocations by rememberSaveable { mutableStateOf(false) }
+    var localCopies by remember { mutableStateOf<List<BackupCopy>?>(null) }
+    val autoBackups = remember(context) { AutoBackups(context.applicationContext) }
     var showDav by rememberSaveable { mutableStateOf(false) }
     var remote by remember { mutableStateOf<List<String>?>(null) }
     var recent by remember { mutableStateOf(model.prefs().optLong("last-backup")) }
@@ -135,8 +136,11 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         })
         return
     }
-    if (manageTypes && page == SettingsPage.Inventory) {
-        TypeManagementScreen(model, prefs, entries) { manageTypes = false }
+    if ((manageTypes || manageLocations) && page == SettingsPage.Inventory) {
+        InventoryOptionsScreen(model, prefs, entries, locations = manageLocations) {
+            manageTypes = false
+            manageLocations = false
+        }
         return
     }
     if (editBackground && page == SettingsPage.Appearance) {
@@ -241,7 +245,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                         model.preference("default-unit", Measure.entries.first { it.label == label }.name)
                                     }
                                 }
-                                SettingsLink("管理存放位置", enabled = !busy) { editor = "locations" }
+                                SettingsLink("管理存放位置", enabled = !busy) { manageLocations = true }
                                 SettingsLink("管理布料类型", "按来源和分类添加、改名或删除类型。", enabled = !busy) {
                                     manageTypes = true
                                 }
@@ -257,7 +261,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                         }
                                         val valid = quick.isBlank() || quick.split(',', '，').all { (measure.parse(it) ?: 0) > 0 }
                                         OutlinedTextField(quick, { quick = it }, Modifier.fillMaxWidth(),
-                                            label = { Text("${measure.label}（逗号分隔）") }, isError = !valid,
+                                            label = { Text("${measure.quantityLabel}（逗号分隔）") }, isError = !valid,
                                             trailingIcon = { TextButton(enabled = valid, onClick = {
                                                 quick = quick.replace('，', ',')
                                                 model.preference("quick-${measure.name}", quick)
@@ -272,10 +276,18 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                     style = MaterialTheme.typography.bodyMedium)
                                 SettingsLink("完整备份（ZIP）", summary = "保存布料、照片、流水和应用偏好。", enabled = !busy) {
-                                    export.launch("布仓备份_${timestamp()}.zip")
+                                    export.launch("bucang-${timestamp()}-${UUID.randomUUID().toString().take(8)}.zip")
                                 }
-                                SettingsLink("从 ZIP 恢复", enabled = !busy) {
+                                SettingsLink("从 ZIP 恢复手动备份", "选择设备上的 ZIP 文件。", enabled = !busy) {
                                     import.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
+                                }
+                                SettingsLink("恢复本地自动备份", "从已配置的备份目录选择一份记录。", enabled = !busy) {
+                                    work {
+                                        localCopies = withContext(Dispatchers.IO) {
+                                            autoBackups.localCopies(autoBackups.load(BackupTarget.Local).folder)
+                                                .filter { isAutomaticBackup(it.name) }
+                                        }
+                                    }
                                 }
                                 SettingsLink("恢复上次导入前库存",
                                     enabled = !busy && File(context.filesDir, "before-restore.zip").isFile) {
@@ -332,16 +344,15 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         }
     }
 
-    editor?.let { key ->
-        val options = (prefs.values(key) + entries.map(Fabric::location)).filter(String::isNotBlank).distinct().sorted()
-        CatalogDialog(key, options, dismiss = { editor = null }, apply = { previous, replacement ->
+    localCopies?.let { copies ->
+        AutomaticCopyPicker(copies, dismiss = { localCopies = null }) { copy ->
+            localCopies = null
             work {
-                if (previous.isNotBlank() && replacement.isNotBlank()) model.dao.renameLocation(previous, replacement)
-                val next = (options.filterNot { it == previous } + replacement).filter(String::isNotBlank).distinct()
-                model.preference(key, JSONArray(next))
-                editor = null
+                model.pendingBackup = withContext(Dispatchers.IO) {
+                    autoBackups.openLocal(copy).use { model.backup.read(it) }
+                }
             }
-        })
+        }
     }
     if (showDav) {
         ConnectionDialog(model.dav, dismiss = { showDav = false }) {
@@ -434,27 +445,6 @@ private fun timestamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROO
 private suspend fun <T> withTemp(context: Context, body: suspend (File) -> T): T {
     val file = withContext(Dispatchers.IO) { File.createTempFile("dav-", ".zip", context.cacheDir) }
     return try { body(file) } finally { file.delete() }
-}
-
-@Composable
-private fun CatalogDialog(key: String, options: List<String>, dismiss: () -> Unit,
-                          apply: (String, String) -> Unit) {
-    var previous by rememberSaveable(key) { mutableStateOf("") }
-    var replacement by rememberSaveable(key) { mutableStateOf("") }
-    val title = if (key == "locations") "管理存放位置" else "管理${key.removePrefix("types-")}类型"
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
-        Column {
-            Choice("要修改的名称", listOf("") + options, previous) { previous = it; replacement = it }
-            OutlinedTextField(replacement, { replacement = it }, label = { Text("名称") }, singleLine = true)
-            if (key != "locations") Text("停用后现有条目保留原分类。", style = MaterialTheme.typography.bodySmall)
-        }
-    }, dismissButton = {
-        if (key != "locations" && previous.isNotBlank()) TextButton(onClick = { apply(previous, "") }) { Text("停用") }
-        else TextButton(onClick = dismiss) { Text("取消") }
-    }, confirmButton = {
-        Button(enabled = replacement.isNotBlank() && replacement.trim() != previous,
-            onClick = { apply(previous, replacement.trim()) }) { Text("保存") }
-    })
 }
 
 @Composable

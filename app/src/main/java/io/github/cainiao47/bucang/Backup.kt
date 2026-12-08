@@ -21,6 +21,7 @@ import java.util.zip.ZipOutputStream
 
 private val idPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val backupSnapshotLock = Mutex()
+private const val BACKUP_FORMAT = 5
 private const val MAX_BACKUP_PHOTOS = 20_000
 private const val MANIFEST_LIMIT = 16L * 1024 * 1024
 private const val BACKUP_LIMIT = 512L * 1024 * 1024
@@ -54,7 +55,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
 
     private suspend fun writeSnapshot(output: OutputStream) {
         val (fabrics, events) = model.db.withTransaction { dao.allFabrics() to dao.allEvents() }
-        val ids = fabrics.flatMap { it.photoIds }.distinct()
+        val ids = backupPhotoIds(fabrics, events)
         require(ids.size <= MAX_BACKUP_PHOTOS) { "备份最多可包含 20,000 张照片" }
         val prefs = model.prefs()
         val photos = JSONObject()
@@ -72,7 +73,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
                 zip.closeEntry()
             }
             val data = JSONObject()
-                .put("format", 4).put("created", System.currentTimeMillis())
+                .put("format", BACKUP_FORMAT).put("created", System.currentTimeMillis())
                 .put("fabrics", JSONArray(fabrics.map { it.encode() }))
                 .put("events", JSONArray(events.map { it.encode() }))
                 .put("settings", prefs).put("photos", photos)
@@ -115,9 +116,11 @@ internal class InventoryBackup(private val context: Context, private val model: 
             }
         }
         val json = JSONObject(File(stage, "inventory.json").readText())
-        require(json.getInt("format") == 4) { "备份格式版本不受支持" }
+        val format = json.getInt("format")
+        require(format in 4..BACKUP_FORMAT) { "备份格式版本不受支持" }
         val fabrics = json.getJSONArray("fabrics").objects().map { it.fabric() }
         val events = json.getJSONArray("events").objects().map { it.usage() }
+        require(format != 4 || events.none { it.photoId != null })
         val fabricsById = fabrics.associateBy(Fabric::id)
         val eventsById = events.associateBy { it.id }
         require(fabricsById.size == fabrics.size && eventsById.size == events.size)
@@ -128,7 +131,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
             event.fabricId in fabricsById && event.isConsistent(eventsById) &&
                 (event.operation != "SPLIT" || fabricsById[event.relatedId]?.sourceId == event.fabricId)
         })
-        val expected = fabrics.flatMap { it.photoIds }.toSet()
+        val expected = backupPhotoIds(fabrics, events)
         val hashes = json.getJSONObject("photos")
         require(expected == hashes.keys().asSequence().toSet())
         require(seen == expected.mapTo(mutableSetOf("inventory.json")) { "photos/$it" })
@@ -156,7 +159,7 @@ internal class InventoryBackup(private val context: Context, private val model: 
 
         val replacements = mutableMapOf<String, String>()
         try {
-            for (id in data.fabrics.flatMap { it.photoIds }.distinct()) {
+            for (id in backupPhotoIds(data.fabrics, data.events)) {
                 val newId = UUID.randomUUID().toString()
                 replacements[id] = newId
                 File(data.directory, id).copyTo(model.photo(newId))
@@ -167,7 +170,9 @@ internal class InventoryBackup(private val context: Context, private val model: 
                 dao.insertAll(data.fabrics.map { fabric ->
                     fabric.copy(photos = fabric.photoIds.joinToString(",") { replacements.getValue(it) })
                 })
-                dao.restoreEvents(data.events)
+                dao.restoreEvents(data.events.map { event ->
+                    event.copy(photoId = event.photoId?.let(replacements::getValue))
+                })
             }
         } catch (e: Exception) {
             replacements.values.forEach { model.photo(it).delete() }
@@ -176,6 +181,9 @@ internal class InventoryBackup(private val context: Context, private val model: 
         model.replacePrefs(data.prefs)
     }
 }
+
+private fun backupPhotoIds(fabrics: List<Fabric>, events: List<Usage>): Set<String> =
+    fabrics.flatMap { it.photoIds }.toSet() + events.mapNotNull(Usage::photoId)
 
 private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 private fun JSONObject.optional(name: String) = if (isNull(name)) null else getLong(name)
@@ -204,14 +212,16 @@ private fun JSONObject.fabric() = Fabric(getLong("id"), getString("name"), getSt
 private fun Usage.encode() = JSONObject().put("id", id).put("fabricId", fabricId)
     .put("quantity", quantity).putNullable("previous", previous).put("createdAt", createdAt)
     .put("operation", operation).putNullable("after", after).putNullable("reverses", reverses)
-    .put("note", note).putNullable("relatedId", relatedId)
+    .put("note", note).putNullable("relatedId", relatedId).put("photoId", photoId ?: JSONObject.NULL)
 
 private fun JSONObject.usage() = Usage(getLong("id"), getLong("fabricId"), getLong("quantity"),
     optional("previous"), getLong("createdAt"), getString("operation"), optional("after"),
-    optional("reverses"), optString("note"), optional("relatedId")).also {
+    optional("reverses"), optString("note"), optional("relatedId"),
+    if (isNull("photoId")) null else getString("photoId")).also {
     require(it.id > 0 && (it.previous ?: 0) >= 0 && (it.after ?: 0) >= 0 &&
         it.operation in setOf("USE", "ADD", "COUNT", "UNDO", "SPLIT") &&
-        ((it.operation == "SPLIT") == (it.relatedId != null)))
+        ((it.operation == "SPLIT") == (it.relatedId != null)) &&
+        (it.photoId == null || (it.operation == "USE" && idPattern.matches(it.photoId))))
 }
 
 private fun Usage.isConsistent(events: Map<Long, Usage>): Boolean = when (operation) {

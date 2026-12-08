@@ -6,7 +6,7 @@ enum class Measure(val label: String, private val scale: Int, val suggestions: L
     METRE("米", 3, listOf("0.1", "0.25", "0.5", "1")),
     YARD("码", 3, listOf("0.25", "0.5", "1", "2")),
     PIECE("块", 0, listOf("1", "2", "3")),
-    AREA("平方米", 6, listOf("0.05", "0.1", "0.25", "0.5"));
+    AREA("面积", 6, listOf("0.05", "0.1", "0.25", "0.5"));
 
     fun parse(input: String, centimetres: Boolean = false): Long? {
         val value = input.trim().replace('。', '.').replace(',', '.')
@@ -18,6 +18,8 @@ enum class Measure(val label: String, private val scale: Int, val suggestions: L
             null
         }
     }
+
+    val quantityLabel get() = if (this == AREA) "平方米" else label
 
     val isLength get() = this == METRE || this == YARD
 
@@ -54,9 +56,17 @@ internal fun adjustedBalance(before: Long?, amount: Long, operation: String): Lo
     else -> null
 }
 
-internal fun areaOfCentimetres(length: String, width: String): Long? {
-    return rectangleArea(centimetres(length), centimetres(width))
-}
+internal fun areaOfCentimetres(length: String, width: String): Long? =
+    areaOfDimensions(length, width, inCentimetres = true)
+
+internal fun dimensionMm(value: String, inCentimetres: Boolean) =
+    Measure.METRE.parse(value, centimetres = inCentimetres)?.takeIf { it > 0 }
+
+internal fun areaOfDimensions(length: String, width: String, inCentimetres: Boolean): Long? =
+    rectangleArea(dimensionMm(length, inCentimetres), dimensionMm(width, inCentimetres))
+
+internal fun convertDimension(value: String, toCentimetres: Boolean): String =
+    dimensionMm(value, !toCentimetres)?.let { if (toCentimetres) formatCm(it) else Measure.METRE.format(it) }.orEmpty()
 
 internal fun centimetres(value: String) = Measure.METRE.parse(value, true)?.takeIf { it > 0 }
 internal fun formatCm(value: Long) = BigDecimal.valueOf(value, 1).stripTrailingZeros().toPlainString()

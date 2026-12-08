@@ -4,7 +4,10 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -85,7 +88,12 @@ internal fun AutomaticBackupScreen(model: InventoryModel, target: BackupTarget, 
                     supportingText = { Text("留空沿用连接设置；填写时使用服务器上已存在的相对目录。") })
                 Text("位置")
                 Text(resolved, style = MaterialTheme.typography.bodyMedium)
-                Text("由 Android 执行定时任务，省电或网络条件可能推迟备份。", style = MaterialTheme.typography.bodySmall)
+                val frequencyHelp = when (frequency) {
+                    BackupFrequency.OnOpen -> "打开或回到布仓时检查，按设备本地日期每天最多成功一次。"
+                    BackupFrequency.Daily, BackupFrequency.Weekly -> "由 Android 执行定时任务，省电或网络条件可能推迟备份。"
+                    BackupFrequency.Off -> null
+                }
+                frequencyHelp?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
                 if (message.isNotBlank()) Text(message)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -99,37 +107,46 @@ internal fun AutomaticBackupScreen(model: InventoryModel, target: BackupTarget, 
                 TextButton(enabled = !busy, onClick = {
                     work {
                         copies = withContext(Dispatchers.IO) {
-                            if (local) manager.localCopies(folder).filter { it.name.startsWith("bucang-auto-") }
+                            if (local) manager.localCopies(options.folder).filter { isAutomaticBackup(it.name) }
                             else model.dav.list(manager.destination(model.dav.load(), options))
-                                .filter { it.startsWith("bucang-auto-") }.map { BackupCopy(it) }
+                                .filter(::isAutomaticBackup).map { BackupCopy(it) }
                         }
                     }
-                }) { Text("查看此目录的自动备份") }
+                }) { Text("恢复此目录的自动备份") }
             }
         }
     }
     copies?.let { list ->
-        AlertDialog(onDismissRequest = { copies = null }, title = { Text("自动备份") },
-            text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    if (list.isEmpty()) Text("这个目录里暂无自动备份。")
-                    for (copy in list) TextButton(onClick = {
-                        copies = null
-                        work {
-                            val prepared = withContext(Dispatchers.IO) {
-                                if (local) manager.openLocal(copy).use { model.backup.read(it) }
-                                else {
-                                    val file = File.createTempFile("restore-auto-", ".zip", context.cacheDir)
-                                    try {
-                                        model.dav.download(manager.destination(model.dav.load(), options), copy.name, file)
-                                        file.inputStream().use { model.backup.read(it) }
-                                    } finally { file.delete() }
-                                }
-                            }
-                            restore(prepared)
-                        }
-                    }) { Text(copy.name) }
+        AutomaticCopyPicker(list, dismiss = { copies = null }) { copy ->
+            copies = null
+            work {
+                val prepared = withContext(Dispatchers.IO) {
+                    if (local) manager.openLocal(copy).use { model.backup.read(it) }
+                    else {
+                        val file = File.createTempFile("restore-auto-", ".zip", context.cacheDir)
+                        try {
+                            model.dav.download(manager.destination(model.dav.load(), options), copy.name, file)
+                            file.inputStream().use { model.backup.read(it) }
+                        } finally { file.delete() }
+                    }
                 }
-            }, confirmButton = { TextButton(onClick = { copies = null }) { Text("关闭") } })
+                restore(prepared)
+            }
+        }
     }
+}
+
+@Composable
+internal fun AutomaticCopyPicker(copies: List<BackupCopy>, dismiss: () -> Unit, select: (BackupCopy) -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("选择自动备份") },
+        text = {
+            if (copies.isEmpty()) Text("目录里暂无自动备份。")
+            else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                items(copies) { copy ->
+                    ListItem(headlineContent = { Text(automaticBackupLabel(copy.name)) },
+                        supportingContent = { Text(copy.name) },
+                        modifier = Modifier.clickable { select(copy) })
+                }
+            }
+        }, confirmButton = { TextButton(onClick = dismiss) { Text("取消") } })
 }

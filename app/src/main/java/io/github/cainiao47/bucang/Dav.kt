@@ -25,14 +25,12 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal val backupName = Regex("bucang-(?:auto-[0-9a-f]{8}-)?[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\\.zip")
-
 internal fun webDavBackupChild(root: HttpUrl, href: String): String? {
     val child = root.resolve(href.trim()) ?: return null
     if (child.scheme != root.scheme || child.host != root.host || child.port != root.port ||
         child.username.isNotEmpty() || child.password.isNotEmpty() || child.query != null || child.fragment != null ||
         child.pathSegments.dropLast(1) != root.pathSegments.dropLast(1)) return null
-    return child.pathSegments.last().takeIf(backupName::matches)
+    return child.pathSegments.last().takeIf { backupTimestamp(it) != null }
 }
 
 internal data class DavSettings(val address: String, val user: String, val password: String, val folder: String) {
@@ -122,12 +120,12 @@ internal class DavClient(context: Context) {
                     webDavBackupChild(root, parser.nextText())?.let(names::add)
                 }
             }
-            names.sortedDescending()
+            names.sortedWith(newestBackupFirst)
         }
     }
 
     suspend fun upload(config: DavSettings, name: String, file: File) = withContext(Dispatchers.IO) {
-        require(backupName.matches(name))
+        require(backupTimestamp(name) != null)
         val temporary = entry(config, "$name.partial")
         val target = entry(config, name)
         val contents = file.asRequestBody(zipType)
@@ -147,7 +145,7 @@ internal class DavClient(context: Context) {
     }
 
     suspend fun download(config: DavSettings, name: String, target: File) = withContext(Dispatchers.IO) {
-        require(backupName.matches(name))
+        require(backupTimestamp(name) != null)
         client.newCall(request(config, entry(config, name)).get().build()).execute().use { result ->
             result.checkStatus()
             target.outputStream().use { out ->
@@ -157,7 +155,7 @@ internal class DavClient(context: Context) {
     }
 
     suspend fun deleteAutomatic(config: DavSettings, name: String, owned: Regex) = withContext(Dispatchers.IO) {
-        require(backupName.matches(name) && owned.matches(name))
+        require(backupTimestamp(name) != null && owned.matches(name))
         client.newCall(request(config, entry(config, name)).delete().build()).execute().use {
             if (it.code != 404) it.checkStatus()
         }

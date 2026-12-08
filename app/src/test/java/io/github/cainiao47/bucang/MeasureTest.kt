@@ -33,6 +33,14 @@ class MeasureTest {
         assertEquals(0L, adjustedBalance(null, 0L, "FINISH"))
     }
 
+    @Test fun rectangularAreaIsTheSameInCentimetresAndMetres() {
+        assertEquals(225_000L, areaOfDimensions("50", "45", inCentimetres = true))
+        assertEquals(225_000L, areaOfDimensions("0.5", "0.45", inCentimetres = false))
+        assertEquals("0.457", convertDimension("45.7", toCentimetres = false))
+        assertEquals("45.7", convertDimension("0.457", toCentimetres = true))
+        assertNull(areaOfDimensions("0.45", "", inCentimetres = false))
+    }
+
     @Test fun invalidPrecisionAndOverflowAreRejected() {
         assertNull(Measure.PIECE.parse("1.5"))
         assertNull(Measure.METRE.parse("0.0001"))

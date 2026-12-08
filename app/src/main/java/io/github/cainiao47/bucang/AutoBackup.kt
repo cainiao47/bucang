@@ -23,17 +23,41 @@ import kotlinx.coroutines.sync.withLock
 
 internal enum class BackupTarget(val jobId: Int) { Local(901), WebDav(902) }
 internal enum class BackupFrequency(val label: String, val days: Long) {
-    Off("关闭", 0), Daily("每日", 1), Weekly("每周", 7)
+    Off("关闭", 0), Daily("每日", 1), Weekly("每周", 7), OnOpen("打开应用时（每日最多一次）", 0)
 }
 internal data class AutoBackupOptions(
     val frequency: BackupFrequency, val keep: Int, val folder: String,
 )
 internal data class BackupCopy(val name: String, val uri: Uri? = null)
 
+private const val BACKUP_TIMESTAMP_PATTERN = "[0-9]{8}-[0-9]{6}"
+private const val BACKUP_IDENTIFIER_PATTERN = "[0-9a-f]{8}"
+private val datedBackup = Regex("bucang-($BACKUP_TIMESTAMP_PATTERN)(?:-auto-$BACKUP_IDENTIFIER_PATTERN)?-$BACKUP_IDENTIFIER_PATTERN\\.zip")
+private val legacyAutoBackup = Regex("bucang-auto-$BACKUP_IDENTIFIER_PATTERN-($BACKUP_TIMESTAMP_PATTERN)-$BACKUP_IDENTIFIER_PATTERN\\.zip")
+
+internal fun backupTimestamp(name: String): String? =
+    (datedBackup.matchEntire(name) ?: legacyAutoBackup.matchEntire(name))?.groupValues?.get(1)
+
+internal fun isAutomaticBackup(name: String) = backupTimestamp(name) != null &&
+    (name.startsWith("bucang-auto-") || "-auto-" in name)
+
+internal fun ownedBackupPattern(owner: String): Regex {
+    require(owner.matches(Regex(BACKUP_IDENTIFIER_PATTERN)))
+    return Regex("bucang-(?:$BACKUP_TIMESTAMP_PATTERN-auto-$owner|auto-$owner-$BACKUP_TIMESTAMP_PATTERN)-$BACKUP_IDENTIFIER_PATTERN\\.zip")
+}
+
+internal val newestBackupFirst = compareByDescending<String> { backupTimestamp(it).orEmpty() }.thenByDescending { it }
+
+internal fun automaticBackupLabel(name: String): String {
+    val utc = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    val date = backupTimestamp(name)?.let { runCatching { utc.parse(it) }.getOrNull() }
+    return date?.let { java.text.DateFormat.getDateTimeInstance().format(it) } ?: name
+}
+
 internal fun automaticCopiesToPrune(names: List<String>, owned: Regex, justWritten: String, keep: Int): List<String> {
     check(justWritten in names && owned.matches(justWritten))
     return names.asSequence().filter { it != justWritten && owned.matches(it) }.distinct()
-        .sortedDescending().drop(keep.coerceAtLeast(1) - 1).toList()
+        .sortedWith(newestBackupFirst).drop(keep.coerceAtLeast(1) - 1).toList()
 }
 
 internal class AutoBackups(private val context: Context) {
@@ -56,8 +80,8 @@ internal class AutoBackups(private val context: Context) {
         val previous = load(target)
         val scheduler = requireNotNull(context.getSystemService(JobScheduler::class.java))
         if (options.frequency != previous.frequency ||
-            (options.frequency != BackupFrequency.Off && scheduler.allPendingJobs.none { it.id == target.jobId })) {
-            if (options.frequency == BackupFrequency.Off) scheduler.cancel(target.jobId)
+            (options.frequency.days > 0 && scheduler.allPendingJobs.none { it.id == target.jobId })) {
+            if (options.frequency.days == 0L) scheduler.cancel(target.jobId)
             else {
                 val builder = JobInfo.Builder(target.jobId, ComponentName(context, AutoBackupJob::class.java))
                     .setPeriodic(TimeUnit.DAYS.toMillis(options.frequency.days)).setPersisted(true)
@@ -78,22 +102,29 @@ internal class AutoBackups(private val context: Context) {
     fun destination(config: DavSettings, options: AutoBackupOptions): DavSettings =
         if (options.folder.isBlank()) config else config.copy(folder = options.folder)
 
-    suspend fun run(target: BackupTarget, model: InventoryModel, scheduled: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun run(
+        target: BackupTarget, model: InventoryModel, scheduled: Boolean = false, onOpen: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         backupLock.withLock {
             val options = load(target)
-            if (scheduled && options.frequency == BackupFrequency.Off) return@withLock
+            if (scheduled && options.frequency.days == 0L) return@withLock
+            val day = SimpleDateFormat("yyyyMMdd", Locale.ROOT)
+            val dayKey = "${target.name}-last-open-backup"
+            if (onOpen && (options.frequency != BackupFrequency.OnOpen || prefs.getString(dayKey, null) == day.format(Date())))
+                return@withLock
             val owner = owner()
             val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }.format(Date())
-            val name = "bucang-auto-$owner-$time-${UUID.randomUUID().toString().take(8)}.zip"
-            val owned = Regex("bucang-auto-$owner-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\\.zip")
+            val name = "bucang-$time-auto-$owner-${UUID.randomUUID().toString().take(8)}.zip"
+            val owned = ownedBackupPattern(owner)
             var temporary: File? = null
             try {
                 val file = File.createTempFile("auto-backup-", ".tmp", context.cacheDir).also { temporary = it }
                 file.outputStream().use { model.backup.write(it) }
                 if (target == BackupTarget.Local) storeLocal(options.folder, name, file)
                 else model.dav.upload(destination(model.dav.load(), options), name, file)
+                if (onOpen) prefs.edit().putString(dayKey, day.format(Date())).apply()
                 val cleanup = try {
                     if (target == BackupTarget.Local) {
                         val copies = localCopies(options.folder).associateBy(BackupCopy::name)
@@ -128,8 +159,8 @@ internal class AutoBackups(private val context: Context) {
     }
 
     internal fun localCopies(folder: String): List<BackupCopy> {
-        if (folder.isBlank()) return privateFolder.listFiles().orEmpty().filter { it.isFile && backupName.matches(it.name) }
-            .map { BackupCopy(it.name) }.sortedByDescending(BackupCopy::name)
+        if (folder.isBlank()) return privateFolder.listFiles().orEmpty().filter { it.isFile && backupTimestamp(it.name) != null }
+            .map { BackupCopy(it.name) }.sortedWith(compareBy(newestBackupFirst, BackupCopy::name))
         val parent = root(folder)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent))
         return requireNotNull(resolver.query(children,
@@ -138,15 +169,15 @@ internal class AutoBackups(private val context: Context) {
             buildList {
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(1)
-                    if (cursor.getString(2) != Document.MIME_TYPE_DIR && backupName.matches(name)) add(BackupCopy(name,
+                    if (cursor.getString(2) != Document.MIME_TYPE_DIR && backupTimestamp(name) != null) add(BackupCopy(name,
                         DocumentsContract.buildDocumentUriUsingTree(parent, cursor.getString(0))))
                 }
-            }.sortedByDescending(BackupCopy::name)
+            }.sortedWith(compareBy(newestBackupFirst, BackupCopy::name))
         }
     }
 
     fun openLocal(copy: BackupCopy): InputStream {
-        require(backupName.matches(copy.name))
+        require(backupTimestamp(copy.name) != null)
         return copy.uri?.let { requireNotNull(resolver.openInputStream(it)) } ?: File(privateFolder, copy.name).inputStream()
     }
 

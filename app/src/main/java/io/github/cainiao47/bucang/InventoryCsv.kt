@@ -23,7 +23,7 @@ internal fun writeInventoryCsv(output: OutputStream, fabrics: List<Fabric>) {
                 else -> "在库"
             }
             val length = if (fabric.measure.isLength) fabric.remaining?.let(fabric.measure::millimetres) else fabric.lengthMm
-            row(fabric.id.toString(), fabric.name, fabric.origin, fabric.category, fabric.type, fabric.location, fabric.measure.label,
+            row(fabric.id.toString(), fabric.name, fabric.origin, fabric.category, fabric.type, fabric.location, fabric.measure.quantityLabel,
                 fabric.remaining?.let(fabric.measure::format).orEmpty(), state, fabric.widthMm?.let(::formatCm).orEmpty(),
                 length?.let(::formatCm).orEmpty(), fabric.tags, fabric.aliases, fabric.dimensions, fabric.notes,
                 fabric.sourceId?.toString().orEmpty())

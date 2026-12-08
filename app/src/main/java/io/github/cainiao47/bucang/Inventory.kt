@@ -26,7 +26,7 @@ data class Fabric(
     @ColumnInfo(defaultValue = "'国产'") val origin: String = "国产",
 ) {
     val measure: Measure get() = Measure.valueOf(unit)
-    val balance: String get() = remaining?.let { "${measure.format(it)} ${measure.label}" } ?: "待测量"
+    val balance: String get() = remaining?.let { "${measure.format(it)} ${measure.quantityLabel}" } ?: "待测量"
     val photoIds: List<String> get() = photos.split(',').filter { it.isNotEmpty() }
     val isLowStock: Boolean get() = remaining?.let { stock -> lowStockAt?.let { stock in 1L..it } } == true
 
@@ -51,6 +51,7 @@ data class Usage(
     val reverses: Long? = null,
     @ColumnInfo(defaultValue = "''") val note: String = "",
     val relatedId: Long? = null,
+    val photoId: String? = null,
 ) {
     val result: Long? get() = if (operation == "USE") previous?.minus(quantity) else after
 }
@@ -116,14 +117,17 @@ abstract class InventoryDao {
     }
 
     @Transaction
-    open suspend fun adjust(id: Long, expectedRemaining: Long?, amount: Long, operation: String, note: String): Long? {
+    open suspend fun adjust(
+        id: Long, expectedRemaining: Long?, amount: Long, operation: String, note: String, photoId: String? = null,
+    ): Long? {
         val fabric = find(id)?.takeUnless { it.archived || it.trashed } ?: return null
         val before = fabric.remaining
         if (before != expectedRemaining || operation == "FINISH") return null
         val next = adjustedBalance(before, amount, operation) ?: return null
         setBalance(id, next)
         return record(Usage(fabricId = id, quantity = amount, previous = before,
-            createdAt = System.currentTimeMillis(), operation = operation, after = next, note = note.trim().take(500)))
+            createdAt = System.currentTimeMillis(), operation = operation, after = next, note = note.trim().take(500),
+            photoId = photoId.takeIf { operation == "USE" }))
     }
 
     @Transaction
@@ -170,7 +174,7 @@ abstract class InventoryDao {
     abstract suspend fun renameLocation(previous: String, replacement: String)
 }
 
-@Database(entities = [Fabric::class, Usage::class], version = 5)
+@Database(entities = [Fabric::class, Usage::class], version = 6)
 abstract class InventoryDatabase : RoomDatabase() {
     abstract fun inventory(): InventoryDao
 }
