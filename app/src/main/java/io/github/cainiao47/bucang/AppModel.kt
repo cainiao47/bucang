@@ -133,21 +133,33 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
         fabric: Fabric, quantity: Long, operation: String, note: String, draftId: String?,
     ): Long? {
         if (draftId == null || operation != "USE") return dao.adjust(fabric.id, fabric.remaining, quantity, operation, note)
-        return withContext(Dispatchers.IO + NonCancellable) {
+        return saveUsagePhoto(draftId, { it != null }) { id ->
+            dao.adjust(fabric.id, fabric.remaining, quantity, operation, note, id)
+        }
+    }
+
+    internal suspend fun editUsageWithPhoto(
+        expected: Usage, amount: Long, note: String, draftId: String?, removePhoto: Boolean,
+    ): UsageEditResult {
+        if (draftId == null) return dao.editUsage(expected, amount, note, expected.photoId.takeUnless { removePhoto })
+        return saveUsagePhoto(draftId, { it == UsageEditResult.Saved }) { id ->
+            dao.editUsage(expected, amount, note, id)
+        }
+    }
+
+    private suspend fun <T> saveUsagePhoto(draftId: String, successful: (T) -> Boolean, save: suspend (String) -> T): T =
+        withContext(Dispatchers.IO + NonCancellable) {
             val imageId = UUID.randomUUID().toString()
             val draft = usageDraft(draftId)
             val image = photo(imageId)
             var saved = false
             try {
                 draft.copyTo(image)
-                val event = dao.adjust(fabric.id, fabric.remaining, quantity, operation, note, imageId)
-                saved = event != null
-                event
+                save(imageId).also { saved = successful(it) }
             } finally {
                 if (saved) draft.delete() else image.delete()
             }
         }
-    }
 
     suspend fun importPhoto(uri: Uri): String = importImage(uri, photos)
 

@@ -21,7 +21,7 @@ import java.util.zip.ZipOutputStream
 
 private val idPattern = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val backupSnapshotLock = Mutex()
-private const val BACKUP_FORMAT = 5
+private const val BACKUP_FORMAT = 6
 private const val MAX_BACKUP_PHOTOS = 20_000
 private const val MANIFEST_LIMIT = 16L * 1024 * 1024
 private const val BACKUP_LIMIT = 512L * 1024 * 1024
@@ -202,7 +202,7 @@ private fun JSONObject.fabric() = Fabric(getLong("id"), getString("name"), getSt
     optional("remaining"), getString("dimensions"), getString("notes"), getString("photos"),
     optional("lowStockAt"), optBoolean("archived", false), optional("widthMm"), optional("lengthMm"),
     optString("tags"), optBoolean("trashed"), optional("sourceId"), getString("origin")).also {
-    require(it.id > 0 && it.name.isNotBlank() && it.origin in fabricOrigins && it.category in fabricTypes &&
+    require(it.id > 0 && it.name.isNotBlank() && it.origin in fabricOrigins && validCategory(it.category) &&
         it.unit in Measure.entries.map(Measure::name) && (it.remaining ?: 0) >= 0 &&
         (it.lowStockAt == null || it.lowStockAt > 0) && it.photoIds.all(idPattern::matches) &&
         (it.widthMm ?: 1) > 0 && (it.lengthMm ?: 1) > 0 &&

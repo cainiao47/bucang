@@ -45,7 +45,7 @@ internal fun InventoryOptionsScreen(model: InventoryModel, prefs: JSONObject, en
                     else {
                         Text("先选来源和分类，再管理这一组的类型。", style = MaterialTheme.typography.bodyMedium)
                         CatalogFieldChoice("一级来源", fabricOrigins, origin) { origin = it }
-                        CatalogFieldChoice("二级分类", fabricTypes.keys.toList(), category) { category = it }
+                        CatalogFieldChoice("二级分类", (prefs.categories() + entries.map(Fabric::category)).distinct(), category) { category = it }
                     }
                     Button(onClick = { editing = ""; error = false }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("＋ 添加$noun")

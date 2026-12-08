@@ -195,7 +195,10 @@ internal fun CatalogViewSwitch(grid: Boolean, motion: Boolean, onChange: (Boolea
 }
 
 @Composable
-internal fun CatalogFieldChoice(label: String, options: List<String>, chosen: String, select: (String) -> Unit) {
+internal fun CatalogFieldChoice(
+    label: String, options: List<String>, chosen: String, addLabel: String = "", add: (() -> Unit)? = null,
+    select: (String) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         FilledTonalButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -207,6 +210,10 @@ internal fun CatalogFieldChoice(label: String, options: List<String>, chosen: St
             Icon(Icons.Default.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
         }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            if (add != null) {
+                DropdownMenuItem(text = { Text(addLabel) }, onClick = { menu = false; add() })
+                HorizontalDivider()
+            }
             for (option in options) DropdownMenuItem(text = { Text(option.ifBlank { "未选" }) }, onClick = {
                 select(option)
                 menu = false
@@ -217,7 +224,8 @@ internal fun CatalogFieldChoice(label: String, options: List<String>, chosen: St
 
 @Composable
 internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Boolean, selecting: Boolean,
-                               selected: Boolean, motion: Boolean, modifier: Modifier, open: () -> Unit, use: () -> Unit) {
+                               selected: Boolean, motion: Boolean, modifier: Modifier, open: () -> Unit, use: () -> Unit,
+                               more: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -266,7 +274,11 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
         contentColor = if (selected) colors.onSecondaryContainer else colors.onSurface) {
         if (grid) {
             Column(Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                thumb(Modifier.fillMaxWidth().aspectRatio(1f))
+                Box(Modifier.fillMaxWidth()) {
+                    thumb(Modifier.fillMaxWidth().aspectRatio(1f))
+                    if (!selecting) Surface(Modifier.align(Alignment.TopEnd).padding(3.dp), shape = catalogShape,
+                        color = colors.surface.copy(alpha = 0.94f)) { more() }
+                }
                 summary(Modifier.fillMaxWidth())
                 if (canUse) TextButton(onClick = use) {
                     CatalogIcon(R.drawable.ic_scissors, modifier = Modifier.size(18.dp))
@@ -284,6 +296,7 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
                     Text(action, style = MaterialTheme.typography.labelSmall)
                 }
             }
+            if (!selecting) more()
         }
     }
 }

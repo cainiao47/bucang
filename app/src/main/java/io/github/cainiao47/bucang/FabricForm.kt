@@ -21,11 +21,19 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import org.json.JSONArray
 
 internal fun JSONObject.values(key: String): List<String> {
     val items = optJSONArray(key) ?: return emptyList()
     return (0 until items.length()).map { items.optString(it) }.filter(String::isNotBlank).distinct()
 }
+
+internal const val CUSTOM_CATEGORY_KEY = "custom-categories"
+internal fun validCategory(value: String): Boolean =
+    value.isNotBlank() && value.length <= 60 && value == value.trim() && value != "全部" && value.none(Char::isISOControl)
+
+internal fun JSONObject.categories() =
+    (fabricTypes.keys + values(CUSTOM_CATEGORY_KEY).filter(::validCategory)).distinct()
 
 internal fun typePreference(origin: String, category: String) = "types-v5-$origin-$category"
 
@@ -43,6 +51,8 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
     var name by rememberSaveable { mutableStateOf(source?.name.orEmpty()) }
     var origin by rememberSaveable { mutableStateOf(source?.origin ?: "国产") }
     var category by rememberSaveable { mutableStateOf(source?.category ?: "布料") }
+    var addingGroup by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var categoryName by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf(source?.type.orEmpty()) }
     var location by rememberSaveable { mutableStateOf(source?.location.orEmpty()) }
     var aliases by rememberSaveable { mutableStateOf(source?.aliases.orEmpty()) }
@@ -214,10 +224,12 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                 CatalogFieldChoice("来源", fabricOrigins, origin) {
                     if (origin != it) { origin = it; type = "" }
                 }
-                CatalogFieldChoice("分类", fabricTypes.keys.toList(), category) {
+                CatalogFieldChoice("分类", (prefs.categories() + category).distinct(), category,
+                    addLabel = "＋ 快捷添加分类", add = { categoryName = ""; addingGroup = true }) {
                     if (category != it) { category = it; type = "" }
                 }
-                CatalogFieldChoice("类型", (listOf("") + prefs.types(origin, category) + type).distinct(), type) { type = it }
+                CatalogFieldChoice("类型", (listOf("") + prefs.types(origin, category) + type).distinct(), type,
+                    addLabel = "＋ 快捷添加类型", add = { categoryName = ""; addingGroup = false }) { type = it }
                 if (item == null) {
                     CatalogFieldChoice("计量单位", Measure.entries.map(Measure::label), measure.label) { label ->
                         val next = Measure.entries.first { it.label == label }.name
@@ -279,5 +291,33 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                 }
             }
         }
+    }
+    addingGroup?.let { group ->
+        val label = if (group) "分类" else "类型"
+        val live = model.prefs()
+        val available = if (group) live.categories() + category else live.types(origin, category) + type
+        val value = categoryName.trim()
+        val valid = validCategory(value) && available.none { it.equals(value, ignoreCase = true) }
+        AlertDialog(onDismissRequest = { addingGroup = null }, title = { Text("添加$label") },
+            text = {
+                OutlinedTextField(categoryName, { categoryName = it.take(60) }, singleLine = true,
+                    label = { Text("${label}名称") },
+                    supportingText = { Text(if (group) "保存后加入分类列表并选中。" else "加入「$origin · $category」并选中。") })
+            },
+            confirmButton = {
+                Button(enabled = valid, onClick = {
+                    val current = model.prefs()
+                    if (group) {
+                        model.preference(CUSTOM_CATEGORY_KEY, JSONArray(current.values(CUSTOM_CATEGORY_KEY) + value))
+                        category = value
+                        type = ""
+                    } else {
+                        model.preference(typePreference(origin, category), JSONArray(current.types(origin, category) + value))
+                        type = value
+                    }
+                    addingGroup = null
+                }) { Text("添加并选中") }
+            },
+            dismissButton = { TextButton(onClick = { addingGroup = null }) { Text("取消") } })
     }
 }

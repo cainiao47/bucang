@@ -107,7 +107,8 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
     val locations = remember(entries) { entries.map(Fabric::location).filter(String::isNotBlank).distinct().sorted() }
     val tags = remember(entries) { entries.flatMap { it.tags.split('、') }.filter(String::isNotBlank).distinct().sorted() }
     val origins = fabricOrigins.filter { draft.origin == "全部" || draft.origin == it }
-    val groups = fabricTypes.keys.filter { draft.category == "全部" || draft.category == it }
+    val categories = (prefs.categories() + entries.map(Fabric::category)).distinct()
+    val groups = categories.filter { draft.category == "全部" || draft.category == it }
     val typeOptions = (origins.flatMap { origin -> groups.flatMap { prefs.types(origin, it) } } +
         entries.filter { it.origin in origins && it.category in groups }.map(Fabric::type))
         .filter(String::isNotBlank).distinct()
@@ -123,7 +124,7 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
                 CatalogFieldChoice("来源", listOf("全部") + fabricOrigins, draft.origin) {
                     if (it != draft.origin) draft = draft.copy(origin = it, type = "全部")
                 }
-                CatalogFieldChoice("分类", listOf("全部") + fabricTypes.keys, draft.category) {
+                CatalogFieldChoice("分类", listOf("全部") + categories, draft.category) {
                     if (it != draft.category) draft = draft.copy(category = it, type = "全部")
                 }
                 CatalogFieldChoice("类型", (listOf("全部") + typeOptions + draft.type).distinct(), draft.type) {

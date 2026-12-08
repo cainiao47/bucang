@@ -69,6 +69,9 @@ abstract class InventoryDao {
     @Query("SELECT * FROM Fabric WHERE id = :id") abstract suspend fun find(id: Long): Fabric?
     @Query("SELECT * FROM Usage WHERE id = :id") abstract suspend fun event(id: Long): Usage?
     @Query("SELECT COUNT(*) FROM Usage WHERE reverses = :id") abstract suspend fun reversals(id: Long): Int
+    @Query("SELECT * FROM Usage WHERE fabricId = :fabricId AND id >= :firstId ORDER BY id")
+    protected abstract suspend fun historyFrom(fabricId: Long, firstId: Long): List<Usage>
+    @Update protected abstract suspend fun updateHistory(rows: List<Usage>)
     @Query("SELECT MAX(id) FROM Usage WHERE fabricId = :id") abstract suspend fun latestEvent(id: Long): Long?
     @Query("DELETE FROM Usage") abstract suspend fun clearEvents()
     @Query("DELETE FROM Fabric") abstract suspend fun clearFabrics()
@@ -155,9 +158,27 @@ abstract class InventoryDao {
     }
 
     @Transaction
-    open suspend fun undo(id: Long): Boolean {
+    open suspend fun editUsage(expected: Usage, amount: Long, note: String, photoId: String?): UsageEditResult {
+        val used = event(expected.id) ?: return UsageEditResult.Unavailable
+        if (used != expected || used.operation != "USE") return UsageEditResult.Unavailable
+        val fabric = find(used.fabricId) ?: return UsageEditResult.Unavailable
+        val updated = used.copy(note = note.trim().take(500), photoId = photoId)
+        if (amount == used.quantity) {
+            updateHistory(listOf(updated))
+            return UsageEditResult.Saved
+        }
+        if (fabric.trashed || fabric.archived || reversals(used.id) != 0) return UsageEditResult.Unavailable
+        val rows = reviseUsageQuantity(historyFrom(fabric.id, used.id), amount, fabric.remaining)
+            ?: return UsageEditResult.InvalidBalance
+        updateHistory(listOf(rows.first().copy(note = updated.note, photoId = photoId)) + rows.drop(1))
+        setBalance(fabric.id, requireNotNull(rows.last().result))
+        return UsageEditResult.Saved
+    }
+
+    @Transaction
+    open suspend fun undo(id: Long, expected: Usage? = null): Boolean {
         val used = event(id) ?: return false
-        if (used.operation != "USE" || latestEvent(used.fabricId) != id || reversals(id) != 0) return false
+        if ((expected != null && used != expected) || used.operation != "USE" || latestEvent(used.fabricId) != id || reversals(id) != 0) return false
         val before = find(used.fabricId)?.takeUnless { it.archived || it.trashed }?.remaining ?: return false
         if (before != used.result || used.quantity > Long.MAX_VALUE - before) return false
         val next = before + used.quantity

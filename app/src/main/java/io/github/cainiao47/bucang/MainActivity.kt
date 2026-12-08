@@ -3,9 +3,6 @@ package io.github.cainiao47.bucang
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -30,10 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -229,7 +222,13 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                     modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
                                         .then(position) else position,
                                     open = { if (selecting) toggleSelection(fabric.id) else selectedId = fabric.id },
-                                    use = { usingId = fabric.id })
+                                    use = { usingId = fabric.id },
+                                    more = {
+                                        FabricActionsMenu(fabric, model, edit = { editingId = fabric.id },
+                                            adjust = { usingId = fabric.id },
+                                            copy = { copyingId = fabric.id; editingId = 0L },
+                                            history = { historyId = fabric.id })
+                                    })
                             }
                         }
                     }
@@ -312,13 +311,7 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val scope = rememberCoroutineScope()
-    var archiveMessage by rememberSaveable(fabric.id) { mutableStateOf<String?>(null) }
     var photo by rememberSaveable(fabric.id) { mutableStateOf<String?>(null) }
-    var showMore by remember(fabric.id) { mutableStateOf(false) }
-    var confirmArchive by rememberSaveable(fabric.id) { mutableStateOf(false) }
-    var confirmTrash by rememberSaveable(fabric.id) { mutableStateOf(false) }
-    var split by rememberSaveable(fabric.id) { mutableStateOf(false) }
-    var archiving by remember(fabric.id) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showName) Text(fabric.name, style = type.headlineSmall)
         val category = listOf(fabric.origin, fabric.category, fabric.type).filter(String::isNotBlank).joinToString(" · ")
@@ -365,62 +358,10 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
             }
         }
         if (source != null) OutlinedButton(onClick = openSource) { Text("查看来源 · ${source.name}") }
-        HorizontalDivider()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (fabric.trashed) TextButton(onClick = { confirmTrash = true }, enabled = !archiving) { Text("恢复条目") }
-            else {
-                TextButton(onClick = edit) { Text("编辑资料") }
-                Box {
-                    TextButton(onClick = { showMore = true }, enabled = !archiving) { Text("更多操作") }
-                    DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                        DropdownMenuItem(text = { Text("复制资料") }, onClick = { showMore = false; copy() })
-                        DropdownMenuItem(text = { Text(if (fabric.archived) "移出归档" else "归档") },
-                            onClick = { showMore = false; confirmArchive = true })
-                        if (!fabric.archived && (fabric.remaining ?: 0L) > 0L)
-                            DropdownMenuItem(text = { Text("拆分余料") }, onClick = { showMore = false; split = true })
-                        DropdownMenuItem(text = { Text("移到废纸篓") }, onClick = { showMore = false; confirmTrash = true })
-                    }
-                }
-            }
+            if (!fabric.trashed) TextButton(onClick = edit) { Text("编辑资料") }
+            FabricActionsMenu(fabric, model, edit, adjust, copy, history)
         }
-        archiveMessage?.let { Text(it, color = colors.error) }
-    }
-    if (split) SplitFabricDialog(fabric, model) { split = false }
-    if (confirmTrash) AlertDialog(
-        onDismissRequest = { if (!archiving) confirmTrash = false },
-        title = { Text(if (fabric.trashed) "恢复这块布料？" else "移到废纸篓？") },
-        text = { Text(if (fabric.trashed) "条目会回到原来的库存或归档状态。" else "照片和历史会保留，可在「废纸篓」筛选中恢复。") },
-        confirmButton = {
-            Button(enabled = !archiving, onClick = {
-                archiving = true
-                scope.launch {
-                    try {
-                        check(model.dao.setTrashed(fabric.id, !fabric.trashed) == 1)
-                        confirmTrash = false
-                    } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { archiveMessage = "操作失败，请重试"; confirmTrash = false }
-                    finally { archiving = false }
-                }
-            }) { Text(if (fabric.trashed) "恢复" else "移到废纸篓") }
-        }, dismissButton = { TextButton(enabled = !archiving, onClick = { confirmTrash = false }) { Text("取消") } })
-    if (confirmArchive) {
-        val target = !fabric.archived
-        AlertDialog(onDismissRequest = { if (!archiving) confirmArchive = false },
-            title = { Text(if (target) "归档这块布料？" else "移出归档？") },
-            text = { Text(if (target) "照片、库存余量和流水会保留。你可以从「已归档」筛选中找回。"
-                else "移出后可重新管理余量。") },
-            confirmButton = { Button(enabled = !archiving, onClick = {
-                archiving = true
-                scope.launch {
-                    try {
-                        if (model.dao.setArchived(fabric.id, target) != 1) archiveMessage = "这条布料已不存在"
-                        confirmArchive = false
-                    } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { archiveMessage = "更新归档状态失败"; confirmArchive = false }
-                    finally { archiving = false }
-                }
-            }) { Text(if (target) "归档" else "移出归档") } },
-            dismissButton = { TextButton(onClick = { confirmArchive = false }, enabled = !archiving) { Text("取消") } })
     }
     val photos = fabric.photoIds
     photo?.takeIf { it in photos }?.let { id ->
@@ -448,86 +389,6 @@ private fun FabricDetails(fabric: Fabric, model: InventoryModel, edit: () -> Uni
 }
 
 
-@Composable
-private fun UsageHistoryDialog(fabric: Fabric, model: InventoryModel, entries: List<Fabric>,
-                               openRelated: (Long) -> Unit, close: () -> Unit) {
-    val history by remember(fabric.id, model) { model.dao.history(fabric.id) }.collectAsState(initial = null)
-    val scope = rememberCoroutineScope()
-    val formatter = remember { DateFormat.getDateTimeInstance() }
-    val colors = MaterialTheme.colorScheme
-    val type = MaterialTheme.typography
-    var undoing by remember { mutableStateOf(false) }
-    var previewPhoto by rememberSaveable { mutableStateOf<String?>(null) }
-    var message by rememberSaveable { mutableStateOf<String?>(null) }
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.48f).toInt().coerceIn(96, 440).dp
-    val names = remember(entries) { entries.associate { it.id to it.name } }
-    AlertDialog(onDismissRequest = { if (!undoing) close() }, title = { Text("使用记录") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(fabric.name, style = type.titleSmall, color = colors.onSurface)
-                message?.let { Text(it, style = type.bodySmall) }
-                val events = history
-                when {
-                    events == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    events.isEmpty() -> Text("暂无记录")
-                    else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
-                        items(events.size, key = { events[it].id }) { index ->
-                            val event = events[index]
-                            val amount = when (event.operation) {
-                                "USE", "SPLIT" -> " −${fabric.measure.format(event.quantity)} ${fabric.measure.quantityLabel}"
-                                "ADD", "UNDO" -> " +${fabric.measure.format(event.quantity)} ${fabric.measure.quantityLabel}"
-                                else -> ""
-                            }
-                            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(operationName(event.operation) + amount, style = type.titleSmall, color = colors.onSurface)
-                                    val balance = event.result?.let { "${fabric.measure.format(it)} ${fabric.measure.quantityLabel}" } ?: "待测量"
-                                    Text("余量 $balance", style = type.bodySmall)
-                                    if (event.note.isNotBlank()) Text("用途 · ${event.note}", style = type.bodyMedium)
-                                    event.relatedId?.let { id -> names[id]?.let { name ->
-                                        TextButton(enabled = !undoing, onClick = { openRelated(id) }) { Text("查看余料 · $name") }
-                                    } }
-                                    Text(formatter.format(Date(event.createdAt)), style = type.bodySmall, color = colors.onSurfaceVariant)
-                                    if (index == 0 && !fabric.archived && !fabric.trashed && event.operation == "USE") {
-                                        TextButton(enabled = !undoing, onClick = {
-                                            undoing = true
-                                            scope.launch {
-                                                try {
-                                                    message = if (model.dao.undo(event.id)) "已撤销" else "这次扣减已无法撤销"
-                                                } catch (cancel: CancellationException) {
-                                                    throw cancel
-                                                } catch (_: Exception) {
-                                                    message = "撤销失败，请重试"
-                                                } finally {
-                                                    undoing = false
-                                                }
-                                            }
-                                        }) { Text("撤销最近扣减") }
-                                    }
-                                }
-                                event.photoId?.let { id ->
-                                    AsyncImage(model.photo(id), contentDescription = "放大用布照片", contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(58.dp).clip(catalogShape).clickable { previewPhoto = id })
-                                }
-                            }
-                            if (index < events.lastIndex) HorizontalDivider()
-                        }
-                    }
-                }
-            }
-        }, confirmButton = { TextButton(onClick = close, enabled = !undoing) { Text("返回详情") } })
-    previewPhoto?.let { id ->
-        Dialog(onDismissRequest = { previewPhoto = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f))
-                .clickable(onClickLabel = "关闭照片预览") { previewPhoto = null },
-                contentAlignment = Alignment.Center) {
-                AsyncImage(model.photo(id), contentDescription = "用布照片", contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(12.dp))
-            }
-        }
-    }
-}
 
 internal fun operationName(value: String) = when (value) {
     "USE" -> "用布"
@@ -549,7 +410,6 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
     var showNote by rememberSaveable { mutableStateOf(false) }
     var notePhoto by rememberSaveable { mutableStateOf<String?>(null) }
     var importingPhoto by remember { mutableStateOf(false) }
-    var photoError by rememberSaveable { mutableStateOf(false) }
     var directArea by rememberSaveable { mutableStateOf(false) }
     var areaInCm by rememberSaveable { mutableStateOf(true) }
     var areaLength by rememberSaveable { mutableStateOf("") }
@@ -575,21 +435,6 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
         notePhoto?.let { model.usageDraft(it).delete() }
         notePhoto = null
         close()
-    }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            importingPhoto = true
-            photoError = false
-            scope.launch {
-                try {
-                    val imported = model.importUsageDraft(uri)
-                    notePhoto?.let { model.usageDraft(it).delete() }
-                    notePhoto = imported
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { photoError = true }
-                finally { importingPhoto = false }
-            }
-        }
     }
     val body: @Composable () -> Unit = {
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding(),
@@ -641,21 +486,13 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
                 if (showNote) OutlinedTextField(note, { note = it.take(500) }, Modifier.fillMaxWidth(),
                     label = { Text("用途或项目（选填）") }, minLines = 1, maxLines = 3)
                 else TextButton(onClick = { showNote = true }) { Text("添加用途备注") }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    notePhoto?.let { id ->
-                        AsyncImage(model.usageDraft(id), contentDescription = "待保存的用布照片", contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(52.dp).clip(catalogShape))
-                    }
-                    TextButton(enabled = !blocked, onClick = {
-                        gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) { Text(if (notePhoto == null) "添加照片（选填）" else "更换照片") }
-                    if (notePhoto != null) TextButton(enabled = !blocked, onClick = {
+                UsagePhotoField(model, notePhoto, existing = null, enabled = !busy,
+                    busy = { importingPhoto = it },
+                    changed = { notePhoto = it },
+                    remove = {
                         notePhoto?.let { model.usageDraft(it).delete() }
                         notePhoto = null
-                    }) { Text("移除") }
-                }
-                if (importingPhoto) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (photoError) Text("无法读取照片，请选择小于 32 MB 的图片。", color = MaterialTheme.colorScheme.error)
+                    })
             }
             if (hasQuantity && result == null) Text("请输入有效数值，并核对计量精度和库存上限。")
             if (error) Text("库存更新失败，请检查当前余量后重试。", color = MaterialTheme.colorScheme.error)
