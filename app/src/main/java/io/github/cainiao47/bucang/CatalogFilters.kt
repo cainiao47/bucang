@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -159,8 +158,7 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
                     if (wide && motion) {
                         val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
                         AnimatedVisibility(visibleState = remember { MutableTransitionState(false).apply { targetState = true } },
-                            modifier = Modifier.align(align), enter = fadeIn(tween(200)) +
-                                slideInHorizontally(tween(220)) { it * direction / 4 }) {
+                            modifier = Modifier.align(align), enter = slideInHorizontally(tween(220)) { it * direction / 4 }) {
                             panel(Modifier.padding(14.dp).widthIn(max = 420.dp).fillMaxWidth().fillMaxHeight())
                         }
                     } else {

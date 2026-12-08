@@ -4,7 +4,7 @@
 
 ## 在 Windows 上构建
 
-只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.8.0-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
+只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-0.8.2-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。后续重复运行同一命令即可。
 
 1. 在 Android Studio 打开 `H:\CodexSpace\Project\BuCang`。
 2. SDK Manager 安装 Android SDK Platform 35、Build Tools 35.0.0 和 Platform-Tools。做模拟器测试时再安装 Android Emulator 及系统镜像。
@@ -15,7 +15,7 @@
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.8.0 的应用版本码为 13，覆盖安装会将数据库升级到版本 4。ZIP 备份格式为 3，可导入格式 1 和 2。覆盖安装需要新旧 APK 使用同一签名。
+调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。0.8.2 的应用版本码为 15，沿用 0.8.0 引入的数据库版本 4。ZIP 备份格式为 3，可导入格式 1 和 2。覆盖安装需要新旧 APK 使用同一签名。
 
 ## 在电脑上怎么测
 

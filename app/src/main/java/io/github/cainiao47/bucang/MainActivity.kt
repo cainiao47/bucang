@@ -191,8 +191,8 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         LazyVerticalGrid(if (grid && spacious) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(start = catalogInset, end = if (wide) 5.dp else catalogEndInset,
-                                top = 8.dp, bottom = if (selecting) 12.dp else 86.dp),
+                            contentPadding = PaddingValues(start = catalogInset, end = if (wide) 10.dp else catalogEndInset,
+                                top = 10.dp, bottom = if (selecting) 12.dp else 86.dp),
                             modifier = Modifier.fillMaxSize()) {
                             if (visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                                 val hint = if (entries.isEmpty()) "还没有布料。点右下角新增。" else "没有符合条件的布料。"
@@ -210,7 +210,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                             }
                             items(visible, key = { it.id }) { fabric ->
                                 val position = if (motion) Modifier.animateItem(
-                                    fadeInSpec = tween(155), placementSpec = tween(220), fadeOutSpec = tween(120)) else Modifier
+                                    fadeInSpec = null, placementSpec = tween(220), fadeOutSpec = null) else Modifier
                                 CatalogFabricCard(model, fabric, grid, selecting, fabric.id in selectedIds, motion,
                                     modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
                                         .then(position) else position,

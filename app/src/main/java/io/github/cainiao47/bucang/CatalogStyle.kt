@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -46,11 +47,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val catalogShape = RoundedCornerShape(12.dp)
 internal val catalogCardShape = RoundedCornerShape(17.dp)
+
+internal fun Modifier.catalogCardShadow(depth: Dp) = shadow(depth, shape = catalogCardShape, clip = false)
 
 internal fun ColorScheme.catalogCardColor(selected: Boolean = false) = when {
     selected -> secondaryContainer
@@ -172,7 +176,7 @@ internal fun CatalogViewSwitch(grid: Boolean, motion: Boolean, onChange: (Boolea
     Surface(shape = RoundedCornerShape(15.dp), color = colors.surfaceContainer) {
         Box {
             Surface(Modifier.offset(x = offset).padding(3.dp).size(42.dp), shape = RoundedCornerShape(12.dp),
-                color = colors.primaryContainer, shadowElevation = 1.5.dp) { }
+                color = colors.primaryContainer) { }
             Row(Modifier.selectableGroup()) {
                 for (asGrid in listOf(false, true)) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
@@ -220,7 +224,9 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
     val scale by animateFloatAsState(if (motion && pressed) 0.985f else 1f,
         tween(if (motion) 130 else 0), label = "cardPress")
     val dark = colors.background.luminance() < 0.25f
-    val normalDepth = if (dark) 3.dp else 5.dp
+    val normalDepth = if (dark) 2.dp else 4.dp
+    val depth by animateDpAsState(if (motion && pressed) 1.dp else normalDepth,
+        tween(if (motion) 130 else 0), label = "cardShadow")
     val supporting = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
     val thumb: @Composable (Modifier) -> Unit = { size ->
         val id = fabric.photoIds.firstOrNull()
@@ -252,12 +258,12 @@ internal fun CatalogFabricCard(model: InventoryModel, fabric: Fabric, grid: Bool
     val canUse = !selecting && !fabric.archived && !fabric.trashed && fabric.remaining != 0L
     val action = if (fabric.remaining == null) "补录" else "用布"
     val sizing = if (motion) Modifier.animateContentSize(tween(200)) else Modifier
-    Card(onClick = open, modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }.then(sizing),
+    // Draw the rounded shadow outside the size animation's content clipping layer.
+    Surface(onClick = open, modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+        .catalogCardShadow(depth).then(sizing),
         interactionSource = interaction, shape = catalogCardShape,
-        elevation = CardDefaults.cardElevation(defaultElevation = normalDepth,
-            pressedElevation = if (motion) 1.dp else normalDepth),
-        colors = CardDefaults.cardColors(containerColor = colors.catalogCardColor(selected),
-            contentColor = if (selected) colors.onSecondaryContainer else colors.onSurface)) {
+        color = colors.catalogCardColor(selected),
+        contentColor = if (selected) colors.onSecondaryContainer else colors.onSurface) {
         if (grid) {
             Column(Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 thumb(Modifier.fillMaxWidth().aspectRatio(1f))

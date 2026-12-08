@@ -176,8 +176,8 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
 @Composable
 private fun CatalogBackgroundSample(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier.fillMaxWidth(), shape = catalogCardShape, color = colors.catalogCardColor(),
-        shadowElevation = 4.dp) {
+    Surface(modifier.fillMaxWidth().catalogCardShadow(4.dp),
+        shape = catalogCardShape, color = colors.catalogCardColor()) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Surface(Modifier.size(52.dp), shape = catalogShape, color = colors.surfaceContainerHigh) {
