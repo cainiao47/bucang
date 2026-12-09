@@ -4,11 +4,13 @@
 
 布仓是纯安卓的离线布料台账，支持按米、码、块或平方米登记，拍照、快速扣减、批量移动、归档以及 ZIP 和 WebDAV 备份。0.9.0 增加三级分类与联动筛选，可分别设置本地和 WebDAV 的自动备份计划。
 
+1.0.1 提供「WM极简」和「拟物」两套界面风格。在「设置 → 外观」顶部选择，并通过「重启并应用」完成切换。
+
 0.9.5 增加存放位置列表管理、独立的本地自动备份恢复入口、每天首次打开时备份、面积长宽录入和带照片的用布记录。
 
 ## 在 Windows 上构建
 
-只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-1.0.0-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。
+只需要给手机传 APK 时，可用 Windows PowerShell 在项目目录运行 `./build-phone-apk.ps1 -AndroidSdk H:\Android\Sdk`。脚本会复用 SDK 和本地 JDK，下载并校验 Gradle 8.9，跑单测、打包和验签，然后生成 `app/build/outputs/phone/bucang-1.0.1-debug.apk`。首次须在可访问 Gradle、Google Maven 和 Maven Central 的环境运行。缺少 SDK 时，可通过 Android Studio 的 SDK Manager 安装到 `H:\Android\Sdk`。
 
 1. 在 Android Studio 打开 `H:\CodexSpace\Project\BuCang`。
 2. SDK Manager 安装 Android SDK Platform 35、Build Tools 35.0.0 和 Platform-Tools。做模拟器测试时再安装 Android Emulator 及系统镜像。
@@ -21,7 +23,7 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 
 调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。正式版使用脚本的 `-Release -ReleaseKeystore <路径> -ReleaseKeyAlias <别名>` 参数，通过本地环境变量 `BUCANG_STORE_PASSWORD` 和 `BUCANG_KEY_PASSWORD` 提供签名口令。签名密钥应保存在仓库以外的受保护位置，后续 GitHub 发行需沿用同一签名才能覆盖安装。
 
-1.0.0 的应用版本码为 22，沿用数据库版本 6。ZIP 写入格式 7，支持恢复格式 4 至 7。格式 7 可保存清空回收站后断开链接的拆分流水，请用 0.9.9 或更新版本恢复。0.8.2 及更早的测试库存首次打开时会重建。
+1.0.1 的应用版本码为 27，沿用数据库版本 6。ZIP 写入格式 7，支持恢复格式 4 至 7。格式 7 可保存清空回收站后断开链接的拆分流水，请用 0.9.9 或更新版本恢复。0.8.2 及更早的测试库存首次打开时会重建。
 
 ## 在电脑上怎么测
 

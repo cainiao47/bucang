@@ -47,13 +47,14 @@ internal fun InventoryOptionsScreen(model: InventoryModel, prefs: JSONObject, en
                         CatalogFieldChoice("一级来源", fabricOrigins, origin) { origin = it }
                         CatalogFieldChoice("二级分类", (prefs.categories() + entries.map(Fabric::category)).distinct(), category) { category = it }
                     }
-                    Button(onClick = { editing = ""; error = false }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    CatalogPrimaryButton(onClick = { editing = ""; error = false }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("＋ 添加$noun")
                     }
                     if (options.isEmpty()) Text(if (locations) "暂无存放位置。" else "这一组暂无类型。")
                 }
                 items(options, key = { it }) { name ->
-                    Surface(color = MaterialTheme.colorScheme.surface, shape = catalogShape) {
+                    Surface(modifier = Modifier.catalogRowRelief(catalogPanelShape),
+                        color = MaterialTheme.colorScheme.catalogPanelColor, shape = catalogPanelShape) {
                         ListItem(headlineContent = { Text(name) },
                             supportingContent = { Text("${counts[name] ?: 0} 条库存记录") },
                             trailingContent = {
@@ -72,15 +73,15 @@ internal fun InventoryOptionsScreen(model: InventoryModel, prefs: JSONObject, en
         val name = text.trim()
         val valid = name.isNotEmpty() && name != "全部" && name != original &&
             options.none { it != original && it.equals(name, ignoreCase = true) }
-        AlertDialog(onDismissRequest = { if (!busy) editing = null }, title = { Text(if (original.isEmpty()) "添加$noun" else "改名") },
+        CatalogDialog(onDismissRequest = { if (!busy) editing = null }, title = { Text(if (original.isEmpty()) "添加$noun" else "改名") },
             text = {
                 Column {
-                    OutlinedTextField(text, { text = it.take(60); error = false }, label = { Text("${noun}名称") }, singleLine = true)
+                    CatalogInput(text, { text = it.take(60); error = false }, label = { Text("${noun}名称") }, singleLine = true)
                     if (original.isNotEmpty()) Text("改名会更新使用该${noun}的库存记录。")
                     if (error) Text("保存失败，请重试。", color = MaterialTheme.colorScheme.error)
                 }
             }, confirmButton = {
-                Button(enabled = valid && !busy, onClick = {
+                CatalogPrimaryButton(enabled = valid && !busy, onClick = {
                     busy = true
                     scope.launch {
                         try {
@@ -99,7 +100,7 @@ internal fun InventoryOptionsScreen(model: InventoryModel, prefs: JSONObject, en
             }, dismissButton = { TextButton(enabled = !busy, onClick = { editing = null }) { Text("取消") } })
     }
     deleting?.let { name ->
-        AlertDialog(onDismissRequest = { if (!busy) deleting = null }, title = { Text("删除$noun $name？") },
+        CatalogDialog(onDismissRequest = { if (!busy) deleting = null }, title = { Text("删除$noun $name？") },
             text = {
                 Column {
                     Text(if (locations) "会清空 ${counts[name] ?: 0} 个相关条目的存放位置，布料和用布记录仍会保留。"
@@ -108,7 +109,7 @@ internal fun InventoryOptionsScreen(model: InventoryModel, prefs: JSONObject, en
                 }
             },
             confirmButton = {
-                Button(enabled = !busy, onClick = {
+                CatalogPrimaryButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
                         try {

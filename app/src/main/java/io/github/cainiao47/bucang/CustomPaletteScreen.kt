@@ -35,10 +35,10 @@ internal fun CustomPaletteScreen(initial: PaletteSeed, back: () -> Unit, apply: 
     Scaffold(containerColor = MaterialTheme.colorScheme.background,
         topBar = { CatalogTopBar("自定义配色", back) },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Surface(color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center) {
-                    Button(onClick = { apply(seed) }, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                    CatalogPrimaryButton(onClick = { apply(seed) }, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
                         Text("保存并应用")
                     }
                 }
@@ -53,7 +53,7 @@ internal fun CustomPaletteScreen(initial: PaletteSeed, back: () -> Unit, apply: 
                     FilterChip(selected = darkPreview, onClick = { darkPreview = true }, label = { Text("深色预览") })
                 }
                 PalettePreview(scheme)
-                OutlinedCard(Modifier.fillMaxWidth(), shape = catalogShape) {
+                CatalogPanel(Modifier.fillMaxWidth(), shape = catalogShape) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(Modifier.size(24.dp), shape = RoundedCornerShape(7.dp), color = Color(seed.color()),
@@ -90,14 +90,16 @@ private fun PalettePreview(scheme: ColorScheme) {
             shape = catalogShape, border = BorderStroke(1.dp, scheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CatalogTitle()
-                Surface(color = scheme.surface, contentColor = scheme.onSurface, shape = catalogShape) {
+                Surface(color = scheme.background, contentColor = scheme.onBackground, shape = catalogShape) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("布料卡片", style = MaterialTheme.typography.titleSmall)
                             Text("库存 · 3 米", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         }
-                        Surface(color = scheme.primary, contentColor = scheme.onPrimary, shape = MaterialTheme.shapes.medium) {
+                        Surface(color = scheme.catalogPanelColor, contentColor = scheme.onBackground,
+                            shape = catalogShape, modifier = if (LocalCatalogDesign.current == CatalogDesign.Soft)
+                                Modifier.softContour(catalogShape) else Modifier) {
                             Text("用布", Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 style = MaterialTheme.typography.labelLarge)
                         }

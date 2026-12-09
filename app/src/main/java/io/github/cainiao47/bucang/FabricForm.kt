@@ -140,7 +140,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
         }, ::discard, backEnabled = !busy) },
         bottomBar = { Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center) {
-            Button(enabled = !busy && name.isNotBlank() && thresholdValid && sizeValid &&
+            CatalogPrimaryButton(enabled = !busy && name.isNotBlank() && thresholdValid && sizeValid &&
                 (item != null || unknown || entered != null), shape = catalogShape,
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 48.dp), onClick = {
                 busy = true
@@ -177,7 +177,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(modifier = Modifier.weight(1f), enabled = !busy && photoIds.size < 12,
+                    CatalogSecondaryButton(modifier = Modifier.weight(1f), enabled = !busy && photoIds.size < 12,
                         onClick = {
                             val file = model.cameraFile()
                             try {
@@ -193,7 +193,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                         Spacer(Modifier.width(6.dp))
                         Text("拍照")
                     }
-                    OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy && photoIds.size < 12,
+                    CatalogSecondaryButton(modifier = Modifier.weight(1f), enabled = !busy && photoIds.size < 12,
                         onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                         CatalogIcon(R.drawable.ic_photo, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(6.dp))
@@ -203,7 +203,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                 if (photoIds.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     photoIds.forEachIndexed { index, id ->
-                        OutlinedCard(shape = catalogShape) {
+                        CatalogPanel(shape = catalogShape) {
                             Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 FabricImage(model, id, "照片 ${index + 1}", Modifier.size(54.dp).clip(catalogShape))
                                 Row {
@@ -220,7 +220,7 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = colors.error) }
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("布料名称") }, singleLine = true)
+                CatalogInput(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("布料名称") }, singleLine = true)
                 CatalogFieldChoice("来源", fabricOrigins, origin) {
                     if (origin != it) { origin = it; type = "" }
                 }
@@ -268,11 +268,11 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                     }
                 }
                 if (!sizeValid) Text("请核对长宽。面积库存的长宽乘积不能超过当前余量。", color = colors.error)
-                OutlinedButton(onClick = { showExtras = !showExtras }, modifier = Modifier.fillMaxWidth()) {
+                CatalogSecondaryButton(onClick = { showExtras = !showExtras }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (showExtras) "收起补充资料" else "展开补充资料")
                 }
                 if (showExtras) {
-                    OutlinedTextField(location, { location = it }, Modifier.fillMaxWidth(), label = { Text("存放位置（选填）") }, singleLine = true)
+                    CatalogInput(location, { location = it }, Modifier.fillMaxWidth(), label = { Text("存放位置（选填）") }, singleLine = true)
                     val locations = (prefs.values("locations") + occupiedLocations).filter(String::isNotBlank).distinct().sorted()
                     if (locations.isNotEmpty()) Choice("常用位置", locations, location) { location = it }
                     if (!useDimensions) {
@@ -281,11 +281,11 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
                         if (!measure.isLength) QuantityField(length, { length = it }, "剩余或单块长度（厘米）",
                             length.isNotBlank() && lengthMm == null, modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("标签（逗号分隔）") }, singleLine = true)
-                    OutlinedTextField(aliases, { aliases = it }, Modifier.fillMaxWidth(), label = { Text("型号或别名（选填）") }, singleLine = true)
-                    OutlinedTextField(dimensions, { dimensions = it }, Modifier.fillMaxWidth(), label = { Text("尺寸说明（选填）") },
+                    CatalogInput(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("标签（逗号分隔）") }, singleLine = true)
+                    CatalogInput(aliases, { aliases = it }, Modifier.fillMaxWidth(), label = { Text("型号或别名（选填）") }, singleLine = true)
+                    CatalogInput(dimensions, { dimensions = it }, Modifier.fillMaxWidth(), label = { Text("尺寸说明（选填）") },
                         placeholder = { Text("可记不规则形状和原始尺寸") }, singleLine = true)
-                    OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("备注（选填）") })
+                    CatalogInput(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("备注（选填）") })
                     QuantityField(threshold, { threshold = it }, "低库存提醒（${measure.quantityLabel}，选填）", !thresholdValid,
                         modifier = Modifier.fillMaxWidth())
                 }
@@ -298,14 +298,14 @@ internal fun FabricForm(model: InventoryModel, prefs: JSONObject, item: Fabric?,
         val available = if (group) live.categories() + category else live.types(origin, category) + type
         val value = categoryName.trim()
         val valid = validCategory(value) && available.none { it.equals(value, ignoreCase = true) }
-        AlertDialog(onDismissRequest = { addingGroup = null }, title = { Text("添加$label") },
+        CatalogDialog(onDismissRequest = { addingGroup = null }, title = { Text("添加$label") },
             text = {
-                OutlinedTextField(categoryName, { categoryName = it.take(60) }, singleLine = true,
+                CatalogInput(categoryName, { categoryName = it.take(60) }, singleLine = true,
                     label = { Text("${label}名称") },
                     supportingText = { Text(if (group) "保存后加入分类列表并选中。" else "加入「$origin · $category」并选中。") })
             },
             confirmButton = {
-                Button(enabled = valid, onClick = {
+                CatalogPrimaryButton(enabled = valid, onClick = {
                     val current = model.prefs()
                     if (group) {
                         model.preference(CUSTOM_CATEGORY_KEY, JSONArray(current.values(CUSTOM_CATEGORY_KEY) + value))

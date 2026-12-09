@@ -1,5 +1,6 @@
 package io.github.cainiao47.bucang
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -12,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val design = inventoryModel.catalogDesign()
         setContent {
             val model = inventoryModel
             val prefs by model.settings.collectAsState()
@@ -77,14 +78,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val entries by model.inventory.collectAsState()
-            val colors = remember(theme, dark, prefs) { catalogColors(theme, dark, prefs.customPalette()) }
-            MaterialTheme(colorScheme = colors) {
+            val colors = remember(theme, dark, prefs) { design.colors(catalogColors(theme, dark, prefs.customPalette())) }
+            val motion = prefs.optBoolean("motion", true)
+            MaterialTheme(colorScheme = colors, shapes = design.shapes) {
+              CompositionLocalProvider(LocalCatalogMotion provides motion, LocalCatalogDesign provides design) {
                 Crossfade(targetState = entries != null,
-                    animationSpec = tween(if (prefs.optBoolean("motion", true)) 200 else 0),
+                    animationSpec = tween(if (motion) 200 else 0, easing = catalogMotionEasing),
                     label = "inventoryStartup") { ready ->
-                    if (ready) InventoryScreen(model, prefs, entries.orEmpty())
+                    if (ready) InventoryScreen(model, prefs, entries.orEmpty()) {
+                        startActivity(Intent.makeRestartActivityTask(componentName))
+                    }
                     else CatalogLaunchScreen()
                 }
+              }
             }
         }
     }
@@ -92,7 +98,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>) {
+private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>, restart: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filters by rememberSaveable(stateSaver = CatalogFilters.Saver) { mutableStateOf(CatalogFilters()) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
@@ -115,7 +121,8 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     val nameOrder = remember { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
     val visible = remember(inventory, query, filters, nameOrder) { filters.matching(inventory, query, nameOrder) }
     val activeFilters = remember(filters) { filters.removable() }
-    val motion = prefs.optBoolean("motion", true)
+    val motion = LocalCatalogMotion.current
+    val design = LocalCatalogDesign.current
 
     val visibleIds = remember(visible) { visible.map(Fabric::id).toSet() }
     val selectedIds = remember(visibleIds, markedIds) { markedIds.filter { it in visibleIds }.toSet() }
@@ -134,7 +141,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     }
     if (settings) {
         BackHandler { settings = false }
-        SettingsScreen(model, prefs, inventory) { settings = false }
+        SettingsScreen(model, prefs, inventory, restart) { settings = false }
         return
     }
     editingId?.let { id ->
@@ -155,17 +162,18 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
     val background by model.catalogBackground.options.collectAsState()
     val showsBackground = background.enabled && background.hasImage && background.opacity > 0
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snack) },
-        floatingActionButton = { if (!selecting) StitchAddButton { copyingId = null; editingId = 0L } }, topBar = {
+        floatingActionButton = { if (!selecting) StitchAddButton(motion) { copyingId = null; editingId = 0L } }, topBar = {
         TopAppBar(title = { if (selecting) Text("已选 ${selectedIds.size} 项") else CatalogTitle() },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), actions = {
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background), actions = {
             if (selecting) {
                 TextButton(onClick = { showBatch = true }, enabled = selectedIds.isNotEmpty()) { Text("批量操作") }
                 TextButton(onClick = ::leaveSelection) { Text("取消") }
             } else {
-                IconButton(onClick = { recycleBin = true }) { Icon(Icons.Default.Delete, "回收站") }
-                Surface(Modifier.padding(end = 16.dp), shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 2.dp) {
-                    IconButton(onClick = { selectedId = null; settings = true }) { Icon(Icons.Default.Settings, "设置") }
+                Row(Modifier.padding(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftCatalogIconButton(motion, onClick = { recycleBin = true }) { Icon(Icons.Default.Delete, "回收站") }
+                    SoftCatalogIconButton(motion, onClick = { selectedId = null; settings = true }) {
+                        Icon(Icons.Default.Settings, "设置")
+                    }
                 }
             }
         })
@@ -174,19 +182,26 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
             val catalogInset = 16.dp
             val wide = maxWidth - catalogInset * 2 >= 760.dp && LocalDensity.current.fontScale < 1.5f
             val canUseGrid = maxWidth >= 328.dp && LocalDensity.current.fontScale < 1.3f
+            val inlineFilter = maxWidth >= 360.dp && LocalDensity.current.fontScale < 1.2f
             val showGrid = grid && canUseGrid
             val catalogEndInset = if (wide) 0.dp else catalogInset
             Row(Modifier.fillMaxSize().padding(end = if (wide) catalogInset else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(catalogInset)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    CatalogSearch(query, { query = it },
-                        Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset), motion)
+                    Row(Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset, top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CatalogSearch(query, { query = it }, Modifier.weight(1f), motion)
+                        if (inlineFilter) CatalogFilterButton(activeFilters.size, Modifier, motion) { showFilters = true }
+                    }
+                    if (canUseGrid) CatalogViewSwitch(showGrid, motion, Modifier.fillMaxWidth()
+                        .padding(start = catalogInset, end = catalogEndInset, top = 10.dp)) {
+                        model.preference("catalog-grid", it)
+                    }
                     FlowRow(Modifier.fillMaxWidth().padding(start = catalogInset, end = catalogEndInset).padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        CatalogFilterButton(activeFilters.size, Modifier.align(Alignment.CenterVertically)) {
+                        if (!inlineFilter) CatalogFilterButton(activeFilters.size, Modifier.align(Alignment.CenterVertically), motion) {
                             showFilters = true
                         }
-                        if (canUseGrid) CatalogViewSwitch(showGrid, motion) { model.preference("catalog-grid", it) }
                         Text("${visible.size} 项", Modifier.align(Alignment.CenterVertically),
                             style = MaterialTheme.typography.bodySmall)
                         if (!selecting && visible.isNotEmpty()) {
@@ -205,7 +220,7 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         CatalogBackgroundLayer(model.catalogBackground, background, Modifier.matchParentSize())
                         LazyVerticalGrid(if (showGrid) GridCells.Adaptive(148.dp) else GridCells.Fixed(1), state = gridState,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (design == CatalogDesign.Warm && !showGrid) 6.dp else 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(start = catalogInset, end = if (wide) 10.dp else catalogEndInset,
                                 top = 10.dp, bottom = if (selecting) 12.dp else 86.dp),
@@ -221,13 +236,14 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                     markedIds = if (selectedIds.size == visibleIds.size) longArrayOf() else visibleIds.toLongArray()
                                 }
                                 val label = if (selectedIds.size == visibleIds.size) "取消全选" else "全选当前结果"
-                                if (showsBackground) FilledTonalButton(onClick = toggleAll) { Text(label) }
+                                if (showsBackground) CatalogSecondaryButton(onClick = toggleAll) { Text(label) }
                                 else TextButton(onClick = toggleAll) { Text(label) }
                             }
                             items(visible, key = { it.id }) { fabric ->
                                 val position = if (motion) Modifier.animateItem(
-                                    fadeInSpec = null, placementSpec = tween(220), fadeOutSpec = null) else Modifier
-                                CatalogFabricCard(model, fabric, showGrid, selecting, fabric.id in selectedIds, motion,
+                                    fadeInSpec = tween(150), placementSpec = tween(240, easing = catalogMotionEasing),
+                                    fadeOutSpec = tween(120)) else Modifier
+                                CatalogFabricCard(model, fabric, showGrid, selecting, fabric.id in selectedIds, motion, showsBackground,
                                     modifier = if (selecting) Modifier.semantics { this.selected = fabric.id in selectedIds }
                                         .then(position) else position,
                                     open = { if (selecting) toggleSelection(fabric.id) else selectedId = fabric.id },
@@ -259,10 +275,10 @@ private fun InventoryScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 val changed = filters != it
                 filters = it
                 showFilters = false
-                if (changed) scope.launch { gridState.scrollToItem(0) }
+                if (changed) gridState.requestScrollToItem(0)
             }
             if (!wide && !selecting && selected != null && usingId == null && historyId == null && editingId == null) {
-                AlertDialog(onDismissRequest = { selectedId = null }, title = { Text(selected.name) },
+                CatalogDialog(onDismissRequest = { selectedId = null }, title = { Text(selected.name) },
                     text = { FabricDetails(selected, model, adjust = { usingId = selected.id },
                         source = inventory.firstOrNull { it.id == selected.sourceId },
                         openSource = { selectedId = selected.sourceId },
@@ -347,10 +363,10 @@ internal fun FabricDetails(fabric: Fabric, model: InventoryModel, adjust: () -> 
                     Modifier.size(68.dp).clip(catalogShape).clickable { photo = id })
             }
         }
-        if (!fabric.archived && !fabric.trashed) Button(onClick = adjust, modifier = Modifier.fillMaxWidth()) {
+        if (!fabric.archived && !fabric.trashed) CatalogPrimaryButton(onClick = adjust, modifier = Modifier.fillMaxWidth()) {
             Text(if (fabric.remaining == null) "补录余量" else "管理余量")
         }
-        OutlinedButton(onClick = history, modifier = Modifier.fillMaxWidth()) { Text("使用记录") }
+        CatalogSecondaryButton(onClick = history, modifier = Modifier.fillMaxWidth()) { Text("使用记录") }
         val facts = listOf("型号或别名" to fabric.aliases,
             "结构化尺寸" to listOfNotNull(fabric.widthMm?.let { "宽 ${formatCm(it)} cm" },
                 fabric.lengthMm?.let { "长 ${formatCm(it)} cm" }).joinToString(" · "),
@@ -365,13 +381,14 @@ internal fun FabricDetails(fabric: Fabric, model: InventoryModel, adjust: () -> 
                 }
             }
         }
-        if (source != null) OutlinedButton(onClick = openSource) { Text("查看来源 · ${source.name}") }
+        if (source != null) CatalogSecondaryButton(onClick = openSource) { Text("查看来源 · ${source.name}") }
     }
     val photos = fabric.photoIds
+    val motion = LocalCatalogMotion.current
     photo?.takeIf { it in photos }?.let { id ->
         val pager = rememberPagerState(initialPage = photos.indexOf(id), pageCount = { photos.size })
         val previewHeight = (LocalConfiguration.current.screenHeightDp / 2).coerceIn(100, 360).dp
-        AlertDialog(onDismissRequest = { photo = null }, title = { Text("布料照片 ${pager.currentPage + 1} / ${photos.size}") },
+        CatalogDialog(onDismissRequest = { photo = null }, title = { Text("布料照片 ${pager.currentPage + 1} / ${photos.size}") },
             text = {
                 Column {
                     HorizontalPager(pager, Modifier.fillMaxWidth().height(previewHeight)) { index ->
@@ -380,10 +397,18 @@ internal fun FabricDetails(fabric: Fabric, model: InventoryModel, adjust: () -> 
                     }
                     if (photos.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(enabled = pager.currentPage > 0, onClick = {
-                            scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+                            scope.launch {
+                                val page = (pager.targetPage - 1).coerceAtLeast(0)
+                                if (motion) pager.animateScrollToPage(page, animationSpec = tween(215, easing = catalogMotionEasing))
+                                else pager.scrollToPage(page)
+                            }
                         }) { Text("上一张") }
                         TextButton(enabled = pager.currentPage < photos.lastIndex, onClick = {
-                            scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(photos.lastIndex)) }
+                            scope.launch {
+                                val page = (pager.targetPage + 1).coerceAtMost(photos.lastIndex)
+                                if (motion) pager.animateScrollToPage(page, animationSpec = tween(215, easing = catalogMotionEasing))
+                                else pager.scrollToPage(page)
+                            }
                         }) { Text("下一张") }
                     }
                 }
@@ -491,7 +516,7 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
                     style = MaterialTheme.typography.titleMedium)
             }
             if (operation == "USE") {
-                if (showNote) OutlinedTextField(note, { note = it.take(500) }, Modifier.fillMaxWidth(),
+                if (showNote) CatalogInput(note, { note = it.take(500) }, Modifier.fillMaxWidth(),
                     label = { Text("用途或项目（选填）") }, minLines = 1, maxLines = 3)
                 else TextButton(onClick = { showNote = true }) { Text("添加用途备注") }
                 UsagePhotoField(model, notePhoto, existing = null, enabled = !busy,
@@ -507,7 +532,7 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
         }
     }
     val confirm: @Composable () -> Unit = {
-        Button(enabled = result != null && !blocked, onClick = {
+        CatalogPrimaryButton(enabled = result != null && !blocked, onClick = {
             busy = true
             val action = if (operation == "FINISH") "COUNT" else operation
             scope.launch {
@@ -526,18 +551,24 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
         }) { Text(if (fabric.remaining == null && operation == "COUNT") "保存余量" else "确认${operationName(operation)}") }
     }
     val title = "管理余量 · ${fabric.name}"
-    if (LocalConfiguration.current.screenWidthDp < 760) {
-        ModalBottomSheet(onDismissRequest = { if (!blocked) discard() }) {
+    val motion = LocalCatalogMotion.current
+    if (LocalConfiguration.current.screenWidthDp < 760 && motion) {
+        val canDismiss by rememberUpdatedState(!blocked)
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || canDismiss })
+        ModalBottomSheet(onDismissRequest = { if (canDismiss) discard() }, sheetState = sheetState,
+            shape = catalogSheetShape, containerColor = MaterialTheme.colorScheme.catalogSheetColor,
+            tonalElevation = 0.dp) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 Box(Modifier.weight(1f, fill = false).padding(vertical = 12.dp)) { body() }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     confirm()
                     TextButton(onClick = ::discard, enabled = !blocked) { Text("取消") }
                 }
             }
         }
-    } else AlertDialog(onDismissRequest = { if (!blocked) discard() },
+    } else CatalogDialog(onDismissRequest = { if (!blocked) discard() },
         title = { Text(title) }, text = body, confirmButton = confirm,
         dismissButton = { TextButton(onClick = ::discard, enabled = !blocked) { Text("取消") } })
 }
@@ -546,8 +577,8 @@ private fun StockDialog(fabric: Fabric, model: InventoryModel, prefs: JSONObject
 internal fun Choice(label: String, options: List<String>, chosen: String, select: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { open = true }) { Text("$label · ${chosen.ifEmpty { "未选" }}") }
-        DropdownMenu(open, { open = false }) {
+        CatalogChoiceAnchor(onClick = { open = true }) { Text("$label · ${chosen.ifEmpty { "未选" }}") }
+        CatalogMenu(open, { open = false }) {
             for (option in options) DropdownMenuItem(text = { Text(option.ifEmpty { "未选" }) }, onClick = {
                 select(option)
                 open = false
@@ -559,6 +590,6 @@ internal fun Choice(label: String, options: List<String>, chosen: String, select
 @Composable
 internal fun QuantityField(value: String, change: (String) -> Unit, label: String, error: Boolean = false,
                            modifier: Modifier = Modifier) {
-    OutlinedTextField(value, change, modifier, label = { Text(label) }, singleLine = true, isError = error,
+    CatalogInput(value, change, modifier, label = { Text(label) }, singleLine = true, isError = error,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 }

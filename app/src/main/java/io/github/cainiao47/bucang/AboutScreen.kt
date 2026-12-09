@@ -30,7 +30,7 @@ internal fun AboutScreen(back: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                OutlinedCard(Modifier.fillMaxWidth(), shape = catalogShape) {
+                CatalogPanel(Modifier.fillMaxWidth(), shape = catalogShape) {
                     Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Surface(Modifier.size(64.dp), shape = catalogShape, color = colorResource(R.color.bucang_icon_background)) {
@@ -42,7 +42,7 @@ internal fun AboutScreen(back: () -> Unit) {
                         }
                     }
                 }
-                OutlinedCard(Modifier.fillMaxWidth(), shape = catalogShape) {
+                CatalogPanel(Modifier.fillMaxWidth(), shape = catalogShape) {
                     ListItem(headlineContent = { Text("作者") },
                         supportingContent = { Text("喔喔黄油（cainiao47）") })
                     HorizontalDivider()

@@ -5,10 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,7 +45,7 @@ internal fun BatchInventoryDialog(
         else -> 0
     }
 
-    AlertDialog(
+    CatalogDialog(
         onDismissRequest = { if (!busy) dismiss() },
         title = { Text("批量操作 · ${selection.size} 项") },
         text = {
@@ -57,7 +54,7 @@ internal fun BatchInventoryDialog(
                     if (!busy) { action = it; error = false }
                 }
                 if (!archive) {
-                    OutlinedTextField(location, { location = it; error = false }, Modifier.fillMaxWidth(),
+                    CatalogInput(location, { location = it; error = false }, Modifier.fillMaxWidth(),
                         label = { Text("新存放位置") }, enabled = !busy && !clearLocation, singleLine = true)
                     if (locations.isNotEmpty() && !clearLocation && !busy) {
                         Choice("常用位置", locations, location) { location = it; error = false }
@@ -74,7 +71,7 @@ internal fun BatchInventoryDialog(
         },
         dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("取消") } },
         confirmButton = {
-            Button(enabled = changed > 0 && !busy, onClick = {
+            CatalogPrimaryButton(enabled = changed > 0 && !busy, onClick = {
                 val ids = selection.map(Fabric::id)
                 busy = true
                 error = false

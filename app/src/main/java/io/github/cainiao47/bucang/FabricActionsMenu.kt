@@ -21,10 +21,11 @@ internal fun FabricActionsMenu(
     val scope = rememberCoroutineScope()
 
     Box {
-        IconButton(onClick = { menu = true }, enabled = !busy) {
-            Icon(Icons.Default.MoreVert, contentDescription = "更多操作 · ${fabric.name}")
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        val label = "更多操作 · ${fabric.name}"
+        if (LocalCatalogDesign.current == CatalogDesign.Soft && !busy)
+            SoftCatalogIconButton(LocalCatalogMotion.current, onClick = { menu = true }) { Icon(Icons.Default.MoreVert, label) }
+        else IconButton(onClick = { menu = true }, enabled = !busy) { Icon(Icons.Default.MoreVert, label) }
+        CatalogMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("编辑资料") }, onClick = { menu = false; edit() })
             DropdownMenuItem(text = { Text("管理余量") }, enabled = !fabric.archived,
                 onClick = { menu = false; adjust() })
@@ -41,7 +42,7 @@ internal fun FabricActionsMenu(
     }
 
     if (split) SplitFabricDialog(fabric, model) { split = false }
-    if (failed) AlertDialog(onDismissRequest = { failed = false }, title = { Text("操作失败") },
+    if (failed) CatalogDialog(onDismissRequest = { failed = false }, title = { Text("操作失败") },
         text = { Text("条目可能已更新，请刷新后重试。") },
         confirmButton = { TextButton(onClick = { failed = false }) { Text("关闭") } })
     confirmation?.let { action ->
@@ -53,10 +54,10 @@ internal fun FabricActionsMenu(
             "trash" -> "条目会从库存中隐藏。照片和用布记录会保留，可从首页右上角的回收站恢复。"
             else -> if (fabric.archived) "移出后可重新管理余量。" else "照片、库存余量和流水将保留。"
         }
-        AlertDialog(onDismissRequest = { if (!busy) confirmation = null },
+        CatalogDialog(onDismissRequest = { if (!busy) confirmation = null },
             title = { Text("$label「${fabric.name}」？") }, text = { Text(description) },
             confirmButton = {
-                Button(enabled = !busy, onClick = {
+                CatalogPrimaryButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
                         try {

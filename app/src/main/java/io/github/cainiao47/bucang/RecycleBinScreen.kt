@@ -42,7 +42,7 @@ internal fun RecycleBinScreen(model: InventoryModel, entries: List<Fabric>, clos
         }
     }
     BackHandler { if (!busy) close() }
-    Scaffold(
+    Scaffold(containerColor = colors.background,
         topBar = {
             TopAppBar(title = { Text("回收站") }, navigationIcon = {
                 IconButton(enabled = !busy, onClick = close) {
@@ -51,7 +51,7 @@ internal fun RecycleBinScreen(model: InventoryModel, entries: List<Fabric>, clos
             }, actions = {
                 TextButton(enabled = entries.isNotEmpty() && !busy, onClick = { confirmClear = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("一键清空") }
-            }, colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surfaceContainerLow))
+            }, colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background))
         }, snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
@@ -70,7 +70,7 @@ internal fun RecycleBinScreen(model: InventoryModel, entries: List<Fabric>, clos
                 }
                 items(entries, key = Fabric::id) { entry ->
                     Surface(onClick = { selectedId = entry.id }, enabled = !busy, shape = catalogCardShape,
-                        color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                        color = colors.catalogPanelColor, modifier = Modifier.fillMaxWidth().catalogRowRelief(catalogCardShape)) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             entry.photoIds.firstOrNull()?.let { id ->
@@ -93,11 +93,11 @@ internal fun RecycleBinScreen(model: InventoryModel, entries: List<Fabric>, clos
             }
         }
     }
-    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false },
+    if (confirmClear) CatalogDialog(onDismissRequest = { confirmClear = false },
         title = { Text("清空回收站？") },
         text = { Text("回收站中的 ${entries.size} 个布料条目及其用布记录将永久删除。此操作无法撤销。") },
         confirmButton = {
-            Button(enabled = entries.isNotEmpty() && !busy, onClick = {
+            CatalogPrimaryButton(enabled = entries.isNotEmpty() && !busy, onClick = {
                 confirmClear = false
                 selectedId = null
                 historyId = null
@@ -107,7 +107,7 @@ internal fun RecycleBinScreen(model: InventoryModel, entries: List<Fabric>, clos
             }
         }, dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } })
 
-    if (selected != null && history == null) AlertDialog(onDismissRequest = { selectedId = null },
+    if (selected != null && history == null) CatalogDialog(onDismissRequest = { selectedId = null },
         title = { Text(selected.name) },
         text = {
             FabricDetails(selected, model, adjust = {}, source = null, openSource = {}, history = { historyId = selected.id })

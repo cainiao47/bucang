@@ -124,6 +124,14 @@ class InventoryModel(private val app: Application) : AndroidViewModel(app) {
 
     fun preference(name: String, value: Any) = replacePrefs(prefs().put(name, value))
 
+    private val appearance = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+
+    internal fun catalogDesign() = CatalogDesign.fromId(appearance.getString("ui-style", null))
+
+    internal suspend fun saveCatalogDesign(design: CatalogDesign): Boolean = withContext(Dispatchers.IO) {
+        appearance.edit().putString("ui-style", design.id).commit()
+    }
+
     fun cameraFile(name: String? = null): File = File(camera, name ?: "${UUID.randomUUID()}.jpg")
     fun photo(id: String): File = File(photos, id)
 

@@ -81,9 +81,9 @@ internal fun AutomaticBackupScreen(model: InventoryModel, target: BackupTarget, 
                 Text("新增备份成功后，清理此设备在当前目录生成的旧自动备份。手动备份和其他设备的备份会保留。",
                     style = MaterialTheme.typography.bodyMedium)
                 if (local) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !busy, onClick = { choose.launch(null) }) { Text("选择目录") }
+                    CatalogSecondaryButton(enabled = !busy, onClick = { choose.launch(null) }) { Text("选择目录") }
                     TextButton(enabled = !busy && folder.isNotBlank(), onClick = { folder = "" }) { Text("用应用专用目录") }
-                } else OutlinedTextField(folder, { folder = it }, Modifier.fillMaxWidth(),
+                } else CatalogInput(folder, { folder = it }, Modifier.fillMaxWidth(),
                     label = { Text("自动备份目录（选填）") }, singleLine = true,
                     supportingText = { Text("留空沿用连接设置；填写时使用服务器上已存在的相对目录。") })
                 Text("位置")
@@ -97,10 +97,10 @@ internal fun AutomaticBackupScreen(model: InventoryModel, target: BackupTarget, 
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
                 if (message.isNotBlank()) Text(message)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Button(enabled = canSave && !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                CatalogPrimaryButton(enabled = canSave && !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                     work { manager.save(target, options); message = "计划已保存" }
                 }) { Text("保存计划") }
-                OutlinedButton(enabled = canSave && !busy && (local || resolved.startsWith("https://")),
+                CatalogSecondaryButton(enabled = canSave && !busy && (local || resolved.startsWith("https://")),
                     modifier = Modifier.fillMaxWidth(), onClick = {
                         work { manager.save(target, options); manager.run(target, model) }
                     }) { Text("保存并立即备份") }
@@ -135,7 +135,7 @@ internal fun AutomaticBackupScreen(model: InventoryModel, target: BackupTarget, 
 
 @Composable
 internal fun AutomaticCopyPicker(copies: List<BackupCopy>, dismiss: () -> Unit, select: (BackupCopy) -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text("选择自动备份") },
+    CatalogDialog(onDismissRequest = dismiss, title = { Text("选择自动备份") },
         text = {
             if (copies.isEmpty()) Text("目录里暂无自动备份。")
             else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {

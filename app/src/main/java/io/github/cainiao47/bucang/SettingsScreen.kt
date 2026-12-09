@@ -41,7 +41,9 @@ import java.util.Locale
 import java.util.UUID
 
 @Composable
-internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: List<Fabric>, back: () -> Unit) {
+internal fun SettingsScreen(
+    model: InventoryModel, prefs: JSONObject, entries: List<Fabric>, restart: () -> Unit, back: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
@@ -59,6 +61,9 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
     var manageTypes by rememberSaveable { mutableStateOf(false) }
     var autoTarget by rememberSaveable { mutableStateOf<BackupTarget?>(null) }
     val appearanceScroll = rememberScrollState()
+    val activeDesign = LocalCatalogDesign.current
+    var pendingDesign by rememberSaveable { mutableStateOf<String?>(null) }
+    var designError by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = busy || page != null) { if (!busy) { page = null; message = "" } }
 
@@ -173,7 +178,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                             for (destination in SettingsPage.entries) {
                                 if (destination != SettingsPage.Appearance) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                                 val summary = when (destination) {
-                                    SettingsPage.Appearance -> CatalogTheme.fromLabel(prefs.optString("palette")).label
+                                    SettingsPage.Appearance -> "${activeDesign.label} · ${CatalogTheme.fromLabel(prefs.optString("palette")).label}"
                                     SettingsPage.Inventory -> "计量单位、位置、布料类型和快捷用量"
                                     SettingsPage.Backup -> "导入、导出与恢复"
                                     SettingsPage.WebDav -> "远程备份与连接设置"
@@ -184,6 +189,26 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                         }
                         SettingsPage.Appearance -> {
                             val background by model.catalogBackground.options.collectAsState()
+                            SettingsSection("界面风格") {
+                                Text("选择后可重启应用。配色、背景与库存保留。",
+                                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(Modifier.selectableGroup()) {
+                                    CatalogDesign.entries.forEach { design ->
+                                        ListItem(headlineContent = { Text(design.label) },
+                                            supportingContent = { Text(design.description) },
+                                            trailingContent = { RadioButton(selected = design == activeDesign, onClick = null) },
+                                            colors = settingsItemColors(),
+                                            modifier = Modifier.selectable(selected = design == activeDesign, enabled = !busy,
+                                                role = Role.RadioButton, onClick = {
+                                                    if (design != activeDesign) {
+                                                        designError = false
+                                                        pendingDesign = design.id
+                                                    }
+                                                }))
+                                    }
+                                }
+                            }
                             SettingsSection {
                                 SettingsLink("自定义背景", summary = when {
                                     !background.hasImage -> "为库存首页选择图片"
@@ -258,7 +283,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                                             mutableStateOf(prefs.optString("quick-${measure.name}", measure.suggestions.joinToString(",")))
                                         }
                                         val valid = quick.isBlank() || quick.split(',', '，').all { (measure.parse(it) ?: 0) > 0 }
-                                        OutlinedTextField(quick, { quick = it }, Modifier.fillMaxWidth(),
+                                        CatalogInput(quick, { quick = it }, Modifier.fillMaxWidth(),
                                             label = { Text("${measure.quantityLabel}（逗号分隔）") }, isError = !valid,
                                             trailingIcon = { TextButton(enabled = valid, onClick = {
                                                 quick = quick.replace('，', ',')
@@ -360,7 +385,7 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
         }
     }
     remote?.let { items ->
-        AlertDialog(onDismissRequest = { remote = null }, title = { Text("WebDAV 历史备份") },
+        CatalogDialog(onDismissRequest = { remote = null }, title = { Text("WebDAV 历史备份") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (items.isEmpty()) Text("远端目录没有布仓备份。")
@@ -378,14 +403,35 @@ internal fun SettingsScreen(model: InventoryModel, prefs: JSONObject, entries: L
                 }
             }, confirmButton = { TextButton(onClick = { remote = null }) { Text("关闭") } })
     }
+    pendingDesign?.takeIf { page == SettingsPage.Appearance }?.let { id ->
+        val design = CatalogDesign.fromId(id)
+        CatalogDialog(onDismissRequest = { if (!busy) pendingDesign = null },
+            title = { Text("切换到「${design.label}」？") },
+            text = { Text(if (designError) "未能保存或重新打开布仓，请重试。"
+                else "布仓将重新打开并返回库存首页。") },
+            confirmButton = {
+                CatalogPrimaryButton(enabled = !busy, onClick = {
+                    working = true
+                    designError = false
+                    scope.launch {
+                        try {
+                            if (model.saveCatalogDesign(design)) restart() else designError = true
+                        } catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { designError = true }
+                        finally { working = false }
+                    }
+                }) { Text("重启并应用") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { pendingDesign = null }) { Text("取消") } })
+    }
     model.pendingBackup?.let { data ->
-        AlertDialog(onDismissRequest = { if (!busy) model.pendingBackup = null }, title = { Text("恢复备份") },
+        CatalogDialog(onDismissRequest = { if (!busy) model.pendingBackup = null }, title = { Text("恢复备份") },
             text = { Text("备份时间 ${DateFormat.getDateTimeInstance().format(Date(data.created))}\n" +
                 "${data.fabrics.size} 条布料（回收站 ${data.fabrics.count(Fabric::trashed)} 条）\n" +
                 "${data.photoCount} 张照片、${data.events.size} 条库存流水\n\n" +
                 "恢复会替换当前库存与配色等偏好，同时保留一份恢复前备份。自定义背景图片保存在当前设备。") },
             confirmButton = {
-                Button(enabled = !busy, onClick = {
+                CatalogPrimaryButton(enabled = !busy, onClick = {
                     message = ""
                     model.restorePendingBackup()
                 }) { Text("确认恢复") }
@@ -424,8 +470,7 @@ private fun SettingsLink(title: String, summary: String? = null, enabled: Boolea
 
 @Composable
 private fun SettingsSection(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth(), shape = catalogShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    CatalogPanel(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 4.dp)) {
             if (title != null) Text(title, Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
                 style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -449,18 +494,18 @@ private fun ConnectionDialog(client: DavClient, dismiss: () -> Unit, save: (DavS
     var password by remember { mutableStateOf(initial.password) }
     var folder by rememberSaveable { mutableStateOf(initial.folder) }
     var invalid by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("WebDAV 连接") }, text = {
+    CatalogDialog(onDismissRequest = dismiss, title = { Text("WebDAV 连接") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(address, { address = it; invalid = false }, label = { Text("HTTPS 服务器地址") },
+            CatalogInput(address, { address = it; invalid = false }, label = { Text("HTTPS 服务器地址") },
                 singleLine = true, isError = invalid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            OutlinedTextField(user, { user = it }, label = { Text("用户名") }, singleLine = true)
-            OutlinedTextField(password, { password = it }, label = { Text("应用密码") }, singleLine = true,
+            CatalogInput(user, { user = it }, label = { Text("用户名") }, singleLine = true)
+            CatalogInput(password, { password = it }, label = { Text("应用密码") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            OutlinedTextField(folder, { folder = it; invalid = false }, label = { Text("已有的远端目录（可选）") }, singleLine = true)
+            CatalogInput(folder, { folder = it; invalid = false }, label = { Text("已有的远端目录（可选）") }, singleLine = true)
             if (invalid) Text("请检查 HTTPS 地址和目录。", color = MaterialTheme.colorScheme.error)
         }
     }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } }, confirmButton = {
-        Button(enabled = address.isNotBlank(), onClick = {
+        CatalogPrimaryButton(enabled = address.isNotBlank(), onClick = {
             val config = DavSettings(address.trim(), user.trim(), password, folder.trim())
             if (runCatching { config.root() }.isSuccess) save(config) else invalid = true
         }) { Text("保存") }

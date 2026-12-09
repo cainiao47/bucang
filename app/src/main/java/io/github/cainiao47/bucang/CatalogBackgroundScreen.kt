@@ -109,7 +109,7 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
                 Surface(shape = catalogShape, border = androidx.compose.foundation.BorderStroke(1.dp,
                     MaterialTheme.colorScheme.outlineVariant), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxWidth()) {
-                        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Surface(color = MaterialTheme.colorScheme.background) {
                             Text("筛选", Modifier.fillMaxWidth().padding(12.dp),
                                 style = MaterialTheme.typography.labelLarge)
                         }
@@ -125,13 +125,13 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
                         }
                     }
                 }
-                Button(onClick = { picker.launch(arrayOf("image/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                CatalogPrimaryButton(onClick = { picker.launch(arrayOf("image/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text(if (options.hasImage) "更换图片" else "选择图片")
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (options.hasImage) {
-                    OutlinedCard(Modifier.fillMaxWidth(), shape = catalogShape) {
+                    CatalogPanel(Modifier.fillMaxWidth(), shape = catalogShape) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("在首页显示背景", Modifier.weight(1f))
@@ -154,14 +154,14 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
                                 valueRange = 0f..100f, enabled = !busy && options.enabled)
                         }
                     }
-                    OutlinedButton(onClick = { confirmRemove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    CatalogSecondaryButton(onClick = { confirmRemove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("移除背景图片")
                     }
                 }
             }
         }
     }
-    if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false },
+    if (confirmRemove) CatalogDialog(onDismissRequest = { confirmRemove = false },
         title = { Text("移除背景图片？") },
         text = { Text("首页将恢复为主题底色。") },
         confirmButton = {
@@ -176,7 +176,7 @@ internal fun CatalogBackgroundScreen(store: CatalogBackgroundStore, back: () -> 
 @Composable
 private fun CatalogBackgroundSample(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier.fillMaxWidth().catalogCardShadow(4.dp),
+    Surface(modifier.fillMaxWidth(),
         shape = catalogCardShape, color = colors.catalogCardColor()) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {

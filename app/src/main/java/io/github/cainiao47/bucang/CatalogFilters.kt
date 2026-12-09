@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -146,7 +145,7 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { draft = CatalogFilters() }) { Text("重置") }
-                Button(onClick = { apply(draft) }, enabled = draft.dimensionsValid, modifier = Modifier.weight(1f)) {
+                CatalogPrimaryButton(onClick = { apply(draft) }, enabled = draft.dimensionsValid, modifier = Modifier.weight(1f)) {
                     Text(if (draft.dimensionsValid) "查看 $count 项" else "查看结果")
                 }
             }
@@ -154,8 +153,8 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
     }
     if (!wide && motion) {
         ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = colors.surface, scrimColor = colors.scrim.copy(alpha = 0.40f),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+            containerColor = colors.catalogSheetColor, scrimColor = colors.scrim.copy(alpha = 0.40f),
+            shape = catalogSheetShape, tonalElevation = 0.dp) {
             Box(Modifier.fillMaxWidth().fillMaxHeight(0.88f).imePadding()) { body() }
         }
     } else {
@@ -172,14 +171,14 @@ internal fun CatalogFilterPanel(applied: CatalogFilters, entries: List<Fabric>, 
                 Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                     val align = if (wide) Alignment.CenterEnd else Alignment.BottomCenter
                     val panel: @Composable (Modifier) -> Unit = { modifier ->
-                        Surface(modifier, shape = if (wide) RoundedCornerShape(24.dp)
-                            else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                            color = colors.surface, shadowElevation = 12.dp) { body() }
+                        Surface(modifier, shape = if (wide) catalogPanelShape else catalogSheetShape,
+                            color = colors.catalogSheetColor, shadowElevation = 3.dp) { body() }
                     }
                     if (wide && motion) {
                         val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
                         AnimatedVisibility(visibleState = remember { MutableTransitionState(false).apply { targetState = true } },
-                            modifier = Modifier.align(align), enter = slideInHorizontally(tween(220)) { it * direction / 4 }) {
+                            modifier = Modifier.align(align), enter = slideInHorizontally(
+                                tween(230, easing = catalogMotionEasing)) { it * direction / 4 }) {
                             panel(Modifier.padding(14.dp).widthIn(max = 420.dp).fillMaxWidth().fillMaxHeight())
                         }
                     } else {

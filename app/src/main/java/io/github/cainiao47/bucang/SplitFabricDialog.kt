@@ -33,11 +33,11 @@ internal fun SplitFabricDialog(fabric: Fabric, model: InventoryModel, close: () 
         (!areaMode || fabric.measure.areaForWidth(amount, fabric.widthMm) != null) &&
         (fabric.measure != Measure.AREA || validRectangle(lengthMm, widthMm, amount))
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("拆分余料") },
+    CatalogDialog(onDismissRequest = { if (!busy) close() }, title = { Text("拆分余料") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("从 ${fabric.name} 移出一部分库存，生成带来源的新条目。")
-                OutlinedTextField(name, { name = it }, label = { Text("余料名称") }, singleLine = true)
+                CatalogInput(name, { name = it }, label = { Text("余料名称") }, singleLine = true)
                 Text("原条目余量 · ${fabric.balance}")
                 QuantityField(quantity, { quantity = it }, "拆分量（${fabric.measure.quantityLabel}）",
                     quantity.isNotBlank() && (amount == null || amount !in 1L..available), Modifier.fillMaxWidth())
@@ -61,7 +61,7 @@ internal fun SplitFabricDialog(fabric: Fabric, model: InventoryModel, close: () 
                 if (error) Text("拆分未完成，请核对原条目余量后重试。", color = MaterialTheme.colorScheme.error)
             }
         }, confirmButton = {
-            Button(enabled = canSplit && !busy, onClick = {
+            CatalogPrimaryButton(enabled = canSplit && !busy, onClick = {
                 busy = true
                 scope.launch {
                     try {

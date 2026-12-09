@@ -53,7 +53,7 @@ internal fun UsageHistoryDialog(
     val reversed = remember(events) { events.orEmpty().mapNotNull(Usage::reverses).toSet() }
     val active = !fabric.archived && !fabric.trashed
 
-    AlertDialog(onDismissRequest = { if (!undoing) close() }, title = { Text("使用记录") },
+    CatalogDialog(onDismissRequest = { if (!undoing) close() }, title = { Text("使用记录") },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 640.dp).fillMaxWidth(),
         text = {
@@ -64,6 +64,7 @@ internal fun UsageHistoryDialog(
                     events == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     events.isEmpty() -> Text("暂无记录")
                     else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(events, key = Usage::id) { event ->
                             val canEditQuantity = active && event.id !in reversed
@@ -93,10 +94,10 @@ internal fun UsageHistoryDialog(
         if (latest != null) key(id) {
             val expected = remember { latest }
             fun dismiss() { if (!undoing) undoId = null }
-            AlertDialog(onDismissRequest = ::dismiss, title = { Text("撤销这次用布？") },
+            CatalogDialog(onDismissRequest = ::dismiss, title = { Text("撤销这次用布？") },
                 text = { Text("将把 ${fabric.measure.format(expected.quantity)} ${fabric.measure.quantityLabel} 加回库存，并保留一条撤销记录。") },
                 confirmButton = {
-                    Button(enabled = !undoing, onClick = {
+                    CatalogPrimaryButton(enabled = !undoing, onClick = {
                         undoing = true
                         scope.launch {
                             try { message = if (model.dao.undo(id, expected)) "已撤销" else "记录或库存已变化，无法撤销" }
@@ -136,7 +137,8 @@ private fun UsageHistoryCard(
         else -> ""
     }
     val balance = event.result?.let { "${fabric.measure.format(it)} ${fabric.measure.quantityLabel}" } ?: "待测量"
-    Surface(shape = catalogCardShape, color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = catalogCardShape, color = colors.catalogPanelColor,
+        modifier = Modifier.fillMaxWidth().catalogRowRelief(catalogCardShape)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -161,7 +163,7 @@ private fun UsageHistoryCard(
                 }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "记录操作 · $date") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    CatalogMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         HistoryEdit.entries.forEach { kind ->
                             if (kind != HistoryEdit.Quantity || quantityEditable)
                                 DropdownMenuItem(text = { Text(kind.label) }, onClick = { menu = false; edit(kind) })
@@ -197,11 +199,11 @@ private fun UsageEditDialog(
         close()
     }
 
-    AlertDialog(onDismissRequest = ::discard, title = { Text(kind.label) },
+    CatalogDialog(onDismissRequest = ::discard, title = { Text(kind.label) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (kind) {
-                    HistoryEdit.Note -> OutlinedTextField(note, { note = it.take(500); error = null },
+                    HistoryEdit.Note -> CatalogInput(note, { note = it.take(500); error = null },
                         label = { Text("用途或项目（选填）") }, minLines = 2, maxLines = 5, enabled = !busy)
                     HistoryEdit.Photo -> UsagePhotoField(model, draft, expected.photoId.takeUnless { removePhoto }, !busy,
                         busy = { importing = it }, changed = { draft = it; removePhoto = false; error = null },
@@ -221,8 +223,8 @@ private fun UsageEditDialog(
             }
         },
         confirmButton = {
-            Button(enabled = !busy && !importing && quantity != null, onClick = {
-                val valid = quantity ?: return@Button
+            CatalogPrimaryButton(enabled = !busy && !importing && quantity != null, onClick = {
+                val valid = quantity ?: return@CatalogPrimaryButton
                 busy = true
                 error = null
                 scope.launch {

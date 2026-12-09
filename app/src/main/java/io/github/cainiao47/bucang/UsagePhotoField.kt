@@ -70,7 +70,7 @@ internal fun UsagePhotoField(
             TextButton(enabled = enabled && !importing, onClick = { menu = true }) {
                 Text(if (image == null) "添加照片（选填）" else "更换照片")
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            CatalogMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("现在拍摄") }, onClick = {
                     menu = false
                     val file = model.cameraFile()
